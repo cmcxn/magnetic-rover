@@ -71,6 +71,7 @@ function harness() {
       "boost",
       "joinCode",
       "copy",
+      "shareRoom",
     ].map((k) => [k, (...args) => calls.push([k, ...args])]),
   );
   const p = new context.Panel(
@@ -198,6 +199,10 @@ test("room code uses plain digits and a readable copy label instead of a square 
   const copy = p.hits[0];
   p.press(copy.x + copy.w / 2, copy.y + copy.h / 2);
   assert.equal(calls.at(-1)[0], "copy");
+  const share = p.hits.find((hit) => hit.action === p.actions.shareRoom);
+  assert.ok(share);
+  p.press(share.x + share.w / 2, share.y + share.h / 2);
+  assert.equal(calls.at(-1)[0], "shareRoom");
 });
 test("room palette disables occupied colors and sends free color selection", () => {
   const { p, model, calls } = harness();

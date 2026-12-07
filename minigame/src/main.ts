@@ -76,6 +76,40 @@ function showNotice(message: string) {
     notice = message;
   }
 }
+const inviteServer = () => warmup.endpoint ? "cloudbase" : "wechat";
+function shareMessage() {
+  if (!roomId || state?.phase !== "lobby") return { title: "来玩磁力小车" };
+  return {
+    title: `来玩磁力小车 · 房间 ${state.roomCode ?? roomId}`,
+    query: `roverRoom=${encodeURIComponent(roomId)}&roverServer=${inviteServer()}`,
+  };
+}
+let roomInvite: { roomId: string; server: "cloudbase" | "wechat" } | undefined;
+
+function joinInvitedRoom() {
+  if (!connected || !roomInvite) return;
+  if (roomInvite.server !== inviteServer()) {
+    const server = roomInvite.server === "cloudbase" ? "腾讯云服务器" : "微信云服务器";
+    showNotice(`受邀房间在${server}，请切换服务器后进入`);
+    return;
+  }
+  if (roomId && roomId !== roomInvite.roomId) {
+    showNotice("退出当前房间后即可加入受邀房间");
+    return;
+  }
+  const target = roomInvite.roomId;
+  roomInvite = undefined;
+  notice = "";
+  if (target !== roomId) send({ type: "join_room", roomId: target });
+}
+
+function receiveRoomInvite(query?: Record<string, string>) {
+  if (!query || !/^\d{6,}$/.test(query.roverRoom ?? "")) return;
+  const server = query.roverServer;
+  if (server !== "wechat" && server !== "cloudbase") return;
+  roomInvite = { roomId: query.roverRoom, server };
+  joinInvitedRoom();
+}
 const entryGuide = new EntryGuide(wx.getStorageSync(GUIDE_KEY) === "yes", () =>
   wx.setStorageSync(GUIDE_KEY, "yes"),
 );
@@ -300,6 +334,7 @@ function attachSocket(current: any, endpoint: string) {
       status = roomId ? "已进入房间" : "已连接 · 房间大厅";
       uiKey = "";
       console.info("[rover] admitted", { roomId, role: data.role });
+      joinInvitedRoom();
     } else if (data.type === "rooms") {
       rooms = data.rooms || [];
       uiKey = "";
@@ -472,6 +507,14 @@ panel = new CartoonPanel(
         }),
       ),
     copy: () => wx.setClipboardData({ data: state?.roomCode ?? roomId ?? "" }),
+    shareRoom: () => {
+      if (!roomId || state?.phase !== "lobby") return;
+      if (typeof wx.shareAppMessage !== "function") {
+        showNotice("当前微信版本无法分享，请复制房间码");
+        return;
+      }
+      wx.shareAppMessage(shareMessage());
+    },
   },
   joystick,
   () => ({
@@ -638,11 +681,15 @@ wx.onHide(() => {
   frames.reset();
   frameSample = null;
 });
-wx.onShow(() => {
+wx.onShareAppMessage?.(shareMessage);
+wx.showShareMenu?.({});
+receiveRoomInvite(wx.getLaunchOptionsSync?.()?.query);
+wx.onShow((options: { query?: Record<string, string> }) => {
   active = true;
   sounds.setActive(true);
   world.resetMotion();
   if (connected) send({ type: "rooms" });
+  receiveRoomInvite(options?.query);
 });
 
 const info = windowInfo();

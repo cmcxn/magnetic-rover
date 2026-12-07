@@ -59,6 +59,7 @@ export interface PanelActions {
   boost(): void;
   joinCode(): void;
   copy(): void;
+  shareRoom(): void;
 }
 type Hit = {
   x: number;
@@ -526,13 +527,14 @@ export class CartoonPanel extends Phaser.Scene {
       this.button(
         277,
         96,
-        306,
+        170,
         `房间码 ${m.state.roomCode ?? m.roomId}  复制`,
         this.actions.copy,
         true,
         true,
         42,
       );
+      this.button(457, 96, 170, "分享给微信好友", this.actions.shareRoom, false, true, 42);
       const occupied = new Set(
         m.state.players.filter((p) => p.id !== m.self).map((p) => p.color),
       );
