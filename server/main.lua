@@ -97,6 +97,28 @@ local function serve(fd,addr)
   httpd.write_response(helper.writefunc(fd),200,'{"ready":true,"wechatWs":true}',{['Content-Type']='application/json',['Cache-Control']='no-store'})
   socket.close(fd);return
  end
+ if method=='POST' and url=='/wechat/nickname-review' then
+  local ok,input=pcall(json.decode,body or '')
+  local result={status='unavailable'}
+  if ok and type(input)=='table' and type(input.name)=='string' then
+   local player=Game.new():join(fd,input.name)
+   if not player then
+    result.status='invalid'
+   else
+    local openid=wechat.exchange(input.code)
+    if openid then
+     local allowed,failure=reviewQueue(function() return wechat.review(openid,player.name) end)
+     if allowed then
+      result={status='approved',name=player.name}
+     elseif failure==WeChat.rejected then
+      result.status='rejected'
+     end
+    end
+   end
+  end
+  httpd.write_response(helper.writefunc(fd),200,json.encode(result),{['Content-Type']='application/json',['Cache-Control']='no-store'})
+  socket.close(fd);return
+ end
  if (url=='/ws' or url=='/ws?wechat=1') and method=='GET' and headers.upgrade and headers.upgrade:lower()=='websocket' then
   peers[fd]={window=skynet.now(),count=0,wechat=url=='/ws?wechat=1'};pending[fd]=skynet.now()
   -- Pinned runtime supplies queued write size in KiB to socket.warning.

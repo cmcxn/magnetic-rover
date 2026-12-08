@@ -222,6 +222,7 @@ function disconnect() {
   rtt = null;
 }
 function connect() {
+  if (reviewingName) return;
   disconnect();
   status = "正在连接服务器";
   notice = "";
@@ -415,6 +416,54 @@ function editable(
     },
   });
 }
+let reviewingName = false;
+async function reviewProfileName(nextName: string) {
+  if (reviewingName || socket) return;
+  reviewingName = true;
+  reviewNotice = { text: "", expiresAt: 0 };
+  const endpoint: string = warmup.endpoint;
+  const path = "/wechat/nickname-review";
+  const unavailable = "审核暂时不可用，请稍后重试";
+  wx.showLoading({ title: "正在审核昵称", mask: true });
+  try {
+    const code = await new Promise<string>((resolve, reject) => wx.login({
+      success: ({ code }: { code?: string }) => code ? resolve(code) : reject(),
+      fail: reject,
+    }));
+    const header = { "Content-Type": "application/json" };
+    const request = { method: "POST", timeout: 12000, data: { name: nextName, code } };
+    const response: { statusCode: number; data: { status?: string; name?: string } } = endpoint
+      ? await new Promise((resolve, reject) => wx.request({
+        ...request,
+        header,
+        url: endpoint.replace(/^ws/, "http").replace(/\/ws(?:\?.*)?$/, path),
+        success: resolve,
+        fail: reject,
+      }))
+      : await wx.cloud.callContainer({
+        ...request, path, config: cloudTarget.config,
+        header: { ...header, "X-WX-SERVICE": cloudTarget.service },
+      });
+    if (warmup.endpoint !== endpoint || socket) return;
+    const result = response.statusCode === 200 ? response.data : undefined;
+    if (result?.status === "approved" && typeof result.name === "string") {
+      name = result.name;
+      wx.setStorageSync("rover.name", name);
+    } else if (result?.status === "rejected") {
+      showNotice("用户名称不合规，请修改后重试");
+    } else if (result?.status === "invalid") {
+      showNotice("昵称格式无效，请修改后重试");
+    } else {
+      showNotice(unavailable);
+    }
+  } catch {
+    if (warmup.endpoint === endpoint && !socket) showNotice(unavailable);
+  } finally {
+    reviewingName = false;
+    wx.hideLoading();
+    uiKey = "";
+  }
+}
 warmup.canSwitch = () => !connected;
 warmup.onChange = () => {
   disconnect();
@@ -456,7 +505,7 @@ panel = new CartoonPanel(
   }),
   {
     connect: () => {
-      if (socket) return;
+      if (socket || reviewingName) return;
       notice = "";
       status = "点击连接，进入真实联机大厅";
       warmup.join(connect);
@@ -474,7 +523,7 @@ panel = new CartoonPanel(
       editable("车手昵称", name, (value) => {
         const nextName = [...value].slice(0, 16).join("");
         if (connected) send({ type: "set_name", name: nextName });
-        else { name = nextName; uiKey = ""; }
+        else void reviewProfileName(nextName);
       }),
     color: (value) => {
       color = value;
