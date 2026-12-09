@@ -4,6 +4,7 @@ import { StateDecoder } from "../../client/src/state-codec";
 import { EntryGuide, GUIDE_KEY } from "../../client/src/onboarding";
 import { TutorialScene } from "./guide";
 import { installCanvasDensity } from "./density";
+import { landscapeViewport } from "./viewport";
 import Phaser from "phaser";
 import { WeChatSounds } from "./audio";
 import { CartoonPanel } from "./panel";
@@ -25,14 +26,12 @@ declare const GameGlobal: any;
 declare const canvas: HTMLCanvasElement;
 const windowInfo = () =>
   wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
-const safeLeft = () => Math.max(24, (windowInfo().safeArea?.left || 0) + 12);
-const safeRight = () =>
-  Math.max(
-    24,
-    windowInfo().windowWidth -
-      (windowInfo().safeArea?.right || windowInfo().windowWidth) +
-      12,
-  );
+const info = windowInfo();
+const readCapsuleBottom = () => wx.getMenuButtonBoundingClientRect?.().bottom || 0;
+let viewport = landscapeViewport(info, readCapsuleBottom()) ?? {
+  width: info.windowWidth, height: info.windowHeight,
+  left: 24, right: 24, top: 8, capsuleBottom: 0,
+};
 
 // A separate client keeps all outcomes authoritative on the unchanged Skynet server.
 const warmup: ReturnType<typeof startWeChatWarmup> = GameGlobal.roverWarmup;
@@ -578,12 +577,7 @@ panel = new CartoonPanel(
     },
   },
   joystick,
-  () => ({
-    left: safeLeft(),
-    right: safeRight(),
-    top: Math.max(8, windowInfo().safeArea?.top || 0),
-    capsuleBottom: wx.getMenuButtonBoundingClientRect?.().bottom || 0,
-  }),
+  () => viewport,
 );
 // Network cadence is independent of display cadence. UI never creates score/position state.
 function controlState() {
@@ -733,7 +727,9 @@ wx.onTouchCancel((event: any) => {
       send(world.inputCommand({ x: 0, y: 0, boost: false }));
   }
 });
+let viewportChecks: ReturnType<typeof setTimeout>[] = [];
 wx.onHide(() => {
+  viewportChecks.forEach(clearTimeout);
   resetInput();
   active = false;
   sounds.setActive(false);
@@ -745,15 +741,7 @@ wx.onHide(() => {
 wx.onShareAppMessage?.(shareMessage);
 wx.showShareMenu?.({});
 receiveRoomInvite(wx.getLaunchOptionsSync?.()?.query);
-wx.onShow((options: { query?: Record<string, string> }) => {
-  active = true;
-  sounds.setActive(true);
-  world.resetMotion();
-  if (connected) send({ type: "rooms" });
-  receiveRoomInvite(options?.query);
-});
-
-const info = windowInfo();
+let canvasRatio = 1;
 const game = new Phaser.Game({
   type: Phaser.CANVAS,
   canvas,
@@ -770,7 +758,7 @@ const game = new Phaser.Game({
   scene: [world, panel, tutorial],
   callbacks: {
     postBoot: (g) => {
-      installCanvasDensity(g, canvas, info);
+      canvasRatio = installCanvasDensity(g, canvas, info);
       g.scene.start("panel");
       g.scene.start("tutorial");
     },
@@ -798,9 +786,36 @@ game.events.on(Phaser.Core.Events.POST_RENDER, () => {
     scenePeakMs = 0;
   }
 });
-wx.onWindowResize?.((event: any) => {
-  resetInput();
-  game.scale.resize(event.windowWidth, event.windowHeight);
+function syncViewport() {
+  if (!active || !game.isBooted) return;
+  const next = landscapeViewport(windowInfo(), readCapsuleBottom(), viewport);
+  if (!next) return;
+  const layoutChanged = Object.keys(next).some((key) =>
+    next[key as keyof typeof next] !== viewport[key as keyof typeof next]);
+  viewport = next;
+  if (game.scale.width !== next.width || game.scale.height !== next.height) {
+    resetInput();
+    game.scale.resize(next.width, next.height);
+  }
+  if (canvas.width !== Math.round(next.width * canvasRatio) ||
+      canvas.height !== Math.round(next.height * canvasRatio)) {
+    game.renderer.resize(next.width, next.height);
+  }
+  if (layoutChanged) panel.invalidate();
+}
+function refreshViewport() {
+  viewportChecks.forEach(clearTimeout);
+  syncViewport();
+  viewportChecks = [120, 450].map((delay) => setTimeout(syncViewport, delay));
+}
+wx.onWindowResize?.(refreshViewport);
+wx.onShow((options: { query?: Record<string, string> }) => {
+  active = true;
+  sounds.setActive(true);
+  world.resetMotion();
+  refreshViewport();
+  if (connected) send({ type: "rooms" });
+  receiveRoomInvite(options?.query);
 });
 // Read-only diagnostics for the developer console, no score/position mutation hooks.
 Object.defineProperty(GameGlobal, "roverSpike", {
