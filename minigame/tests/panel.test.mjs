@@ -72,6 +72,7 @@ function harness() {
       "joinCode",
       "copy",
       "shareRoom",
+      "shareResult",
     ].map((k) => [k, (...args) => calls.push([k, ...args])]),
   );
   const p = new context.Panel(

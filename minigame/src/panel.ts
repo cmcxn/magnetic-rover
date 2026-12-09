@@ -60,6 +60,7 @@ export interface PanelActions {
   joinCode(): void;
   copy(): void;
   shareRoom(): void;
+  shareResult(): void;
 }
 type Hit = {
   x: number;
@@ -497,9 +498,9 @@ export class CartoonPanel extends Phaser.Scene {
         this.text(x + w - 20, y + 23, String(p.score), 25).setOrigin(1, 0.5);
       });
       this.button(
-        200,
+        135,
         391,
-        250,
+        192,
         "❯❯ 再来一局",
         () => this.actions.send({ type: "again" }),
         false,
@@ -507,9 +508,19 @@ export class CartoonPanel extends Phaser.Scene {
         53,
       );
       this.button(
-        475,
+        340,
         391,
         190,
+        "分享成绩",
+        this.actions.shareResult,
+        true,
+        true,
+        53,
+      );
+      this.button(
+        543,
+        391,
+        182,
         "返回大厅",
         this.actions.leave,
         true,
