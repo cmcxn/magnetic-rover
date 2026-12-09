@@ -9,6 +9,7 @@ import Phaser from "phaser";
 import { WeChatSounds } from "./audio";
 import { CartoonPanel } from "./panel";
 import { resultShareMessage } from "./result-share";
+import { centeredSharePreview } from "./share-preview";
 import { skillView } from "../../client/src/presentation";
 import { World } from "../../client/src/world";
 import { FrameMetrics, type FrameSample } from "../../client/src/performance";
@@ -80,10 +81,12 @@ const inviteServer = () => warmup.endpoint ? "cloudbase" : "wechat";
 function shareMessage() {
   if (state?.phase === "finished")
     return resultShareMessage(state, self, () => wx.createCanvas());
-  if (!roomId || state?.phase !== "lobby") return { title: "来玩磁力小车" };
+  const imageUrl = centeredSharePreview(canvas, () => wx.createCanvas());
+  if (!roomId || state?.phase !== "lobby") return { title: "来玩磁力小车", imageUrl };
   return {
     title: `来玩磁力小车 · 房间 ${state.roomCode ?? roomId}`,
     query: `roverRoom=${encodeURIComponent(roomId)}&roverServer=${inviteServer()}`,
+    imageUrl,
   };
 }
 let roomInvite: { roomId: string; server: "cloudbase" | "wechat" } | undefined;
@@ -569,7 +572,7 @@ panel = new CartoonPanel(
     shareResult: () => {
       if (state?.phase !== "finished") return;
       const message = shareMessage();
-      if (typeof wx.shareAppMessage !== "function" || !("imageUrl" in message) || !message.imageUrl) {
+      if (typeof wx.shareAppMessage !== "function" || !message.imageUrl) {
         showNotice("暂时无法分享成绩图，请稍后重试");
         return;
       }

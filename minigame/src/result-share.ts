@@ -1,11 +1,10 @@
 import { sharedRank, type State } from "../../client/src/types";
+import type { ShareCanvas } from "./share-preview";
 
 export function resultShareMessage(
   state: State,
   self: string,
-  createCanvas: () => HTMLCanvasElement & {
-    toTempFilePathSync(options: { destWidth: number; destHeight: number }): string;
-  },
+  createCanvas: () => ShareCanvas,
 ): { title: string; imageUrl?: string } {
   const results = state.results ?? [...state.players].sort((a, b) => b.score - a.score);
   const player = results.find((entry) => entry.id === self);
