@@ -560,11 +560,10 @@ panel = new CartoonPanel(
           roomId: rooms.find((r) => r.roomCode === value)?.roomId ?? value,
         }),
       ),
-    copy: () => wx.setClipboardData({ data: state?.roomCode ?? roomId ?? "" }),
     shareRoom: () => {
       if (!roomId || state?.phase !== "lobby") return;
       if (typeof wx.shareAppMessage !== "function") {
-        showNotice("当前微信版本无法分享，请复制房间码");
+        showNotice("当前微信版本无法分享");
         return;
       }
       wx.shareAppMessage(shareMessage());

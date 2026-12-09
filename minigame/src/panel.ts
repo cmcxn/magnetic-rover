@@ -58,7 +58,6 @@ export interface PanelActions {
   leave(): void;
   boost(): void;
   joinCode(): void;
-  copy(): void;
   shareRoom(): void;
   shareResult(): void;
 }
@@ -535,16 +534,8 @@ export class CartoonPanel extends Phaser.Scene {
         "#667d88",
       ).setOrigin(0.5);
     } else if (m.state) {
-      this.button(
-        277,
-        96,
-        170,
-        `房间码 ${m.state.roomCode ?? m.roomId}  复制`,
-        this.actions.copy,
-        true,
-        true,
-        42,
-      );
+      this.text(362, 117, `房间码 ${m.state.roomCode ?? m.roomId}`, 19)
+        .setOrigin(0.5);
       this.button(457, 96, 170, "分享给微信好友", this.actions.shareRoom, false, true, 42);
       const occupied = new Set(
         m.state.players.filter((p) => p.id !== m.self).map((p) => p.color),

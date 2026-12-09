@@ -70,7 +70,6 @@ function harness() {
       "leave",
       "boost",
       "joinCode",
-      "copy",
       "shareRoom",
       "shareResult",
     ].map((k) => [k, (...args) => calls.push([k, ...args])]),
@@ -115,7 +114,7 @@ test("scaled login button hit tests agree with rendered menu placement", () => {
   assert.equal(p.press(login.x + login.w / 2, login.y + login.h / 2), true);
   assert.equal(calls[0][0], "connect");
 });
-test("eight-player waiting room supports ready and copy without overflowing short landscape", () => {
+test("eight-player waiting room supports ready and sharing without overflowing short landscape", () => {
   const { p, model, calls } = harness();
   model.connected = true;
   model.roomId = "000001";
@@ -173,7 +172,7 @@ test("playing boost uses circular hit target and remains separate from joystick"
   assert.equal(p.press(boost.x, boost.y), true);
   assert.equal(calls.at(-1)[0], "boost");
 });
-test("room code uses plain digits and a readable copy label instead of a square glyph", () => {
+test("room code is display-only and the share button remains tappable", () => {
   const { p, model, calls } = harness(),
     labels = [],
     original = p.text.bind(p);
@@ -195,11 +194,8 @@ test("room code uses plain digits and a readable copy label instead of a square 
   p.invalidate();
   p.update();
   const label = labels.find((t) => t.startsWith("房间码"));
-  assert.match(label, /000013.*复制/);
-  assert.doesNotMatch(label, /[▣■□]/);
-  const copy = p.hits[0];
-  p.press(copy.x + copy.w / 2, copy.y + copy.h / 2);
-  assert.equal(calls.at(-1)[0], "copy");
+  assert.equal(label, "房间码 000013");
+  assert.equal(p.press(p.menu.x + 362 * p.menu.scaleX, p.menu.y + 117 * p.menu.scaleX), false);
   const share = p.hits.find((hit) => hit.action === p.actions.shareRoom);
   assert.ok(share);
   p.press(share.x + share.w / 2, share.y + share.h / 2);
