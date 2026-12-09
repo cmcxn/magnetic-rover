@@ -78,14 +78,17 @@ function showNotice(message: string) {
   }
 }
 const inviteServer = () => warmup.endpoint ? "cloudbase" : "wechat";
+const serverLabel = (server: ReturnType<typeof inviteServer>) =>
+  server === "cloudbase" ? "腾讯云服务器" : "微信云服务器";
 function shareMessage() {
   if (state?.phase === "finished")
     return resultShareMessage(state, self, () => wx.createCanvas());
   const imageUrl = centeredSharePreview(canvas, () => wx.createCanvas());
   if (!roomId || state?.phase !== "lobby") return { title: "来玩磁力小车", imageUrl };
+  const server = inviteServer();
   return {
-    title: `来玩磁力小车 · 房间 ${state.roomCode ?? roomId}`,
-    query: `roverRoom=${encodeURIComponent(roomId)}&roverServer=${inviteServer()}`,
+    title: `房间 ${state.roomCode ?? roomId} · ${serverLabel(server)}`,
+    query: `roverRoom=${encodeURIComponent(roomId)}&roverServer=${server}`,
     imageUrl,
   };
 }
@@ -94,8 +97,7 @@ let roomInvite: { roomId: string; server: "cloudbase" | "wechat" } | undefined;
 function joinInvitedRoom() {
   if (!connected || !roomInvite) return;
   if (roomInvite.server !== inviteServer()) {
-    const server = roomInvite.server === "cloudbase" ? "腾讯云服务器" : "微信云服务器";
-    showNotice(`受邀房间在${server}，请切换服务器后进入`);
+    showNotice(`受邀房间在${serverLabel(roomInvite.server)}，请切换服务器后进入`);
     return;
   }
   if (roomId && roomId !== roomInvite.roomId) {

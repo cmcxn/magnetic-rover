@@ -68,6 +68,7 @@ function harness() {
     "TouchCancel",
     "Hide",
     "Show",
+    "ShareAppMessage",
     "WindowResize",
   ])
     wx["on" + event] = (f) => (events[event] = f);
@@ -91,6 +92,7 @@ function harness() {
     cloudSocketPath,
     cloudTarget,
     landscapeViewport,
+    centeredSharePreview: () => "wxfile://preview.jpg",
     EntryGuide,
     GUIDE_KEY,
     TutorialScene: class {
@@ -303,6 +305,22 @@ test("PC keys drive and hold space while mouse joystick stays available", () => 
   m = h.sent.filter((m) => m.type === "input").at(-1);
   assert.equal(m.x, 0);
   assert.equal(m.boost, false);
+});
+
+test("capsule share includes the room and server only in the room lobby", () => {
+  const h = harness();
+  assert.equal(h.events.ShareAppMessage().query, undefined);
+  h.deliver({
+    type: "welcome", id: "me", token: "test", roomId: "000015", role: "player",
+  });
+  h.deliver({
+    type: "state", phase: "lobby", roomId: "000015", roomCode: "000015",
+    players: [], stations: [], batteries: [],
+  });
+  const card = h.events.ShareAppMessage();
+  assert.equal(card.title, "房间 000015 · 腾讯云服务器");
+  assert.equal(card.query, "roverRoom=000015&roverServer=cloudbase");
+  assert.equal(card.imageUrl, "wxfile://preview.jpg");
 });
 
 test("mini-game negotiates v2, shares decoder and heartbeat keeps lobby alive", () => {
