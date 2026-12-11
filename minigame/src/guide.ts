@@ -4,6 +4,7 @@ type View = {
   visible: boolean;
   canClose: boolean;
   seconds: number;
+  fromOpening?: boolean;
   ready?: number;
 };
 export class TutorialScene extends Phaser.Scene {
@@ -93,9 +94,6 @@ export class TutorialScene extends Phaser.Scene {
     const cw = (width - 36) / cols,
       cardTop = top + 72,
       ch = (h - 166) / rows;
-    const ratio =
-      (this.textures.get("guide-art").getSourceImage() as HTMLImageElement)
-        .width / 1659;
     GUIDE_CARDS.forEach((c, i) => {
       const x = left + 18 + (i % cols) * cw,
         y = cardTop + Math.floor(i / cols) * ch;
@@ -127,10 +125,12 @@ export class TutorialScene extends Phaser.Scene {
     text(
       w / 2,
       b.y + 18,
-      `${m.canClose ? "我知道了 · 点击关闭" : "了解玩法"} · ${m.seconds} 秒后自动关闭`,
+      m.fromOpening
+        ? "返回首页"
+        : `${m.canClose ? "我知道了 · 点击关闭" : "了解玩法"} · ${m.seconds} 秒后自动关闭`,
       14,
     );
-    text(w / 2, h - 23, "关闭后，请在房间中点击准备", 11);
+    if (!m.fromOpening) text(w / 2, h - 23, "关闭后，请在房间中点击准备", 11);
     if (m.ready !== undefined) {
       const warning =
         m.ready <= 10

@@ -33,3 +33,12 @@ test("3x canvas keeps logical dimensions and scales main-canvas transforms", () 
   assert.equal(canvas.width, 2532);
   assert.equal(canvas.style.width, "844px");
 });
+test("desktop gets a sharper backing canvas when WeChat reports pixel ratio one", () => {
+  const canvas = { style: {}, getContext: () => ({ setTransform() {} }) };
+  const game = { renderer: { resize() {} } };
+  assert.equal(installCanvasDensity(game, canvas, {
+    windowWidth: 892, windowHeight: 500, pixelRatio: 1, platform: "mac",
+  }), 2);
+  assert.equal(canvas.width, 1784);
+  assert.equal(canvas.style.width, "892px");
+});

@@ -1,6 +1,9 @@
 /** Keep Phaser scene/input units logical while drawing into a device-pixel canvas. */
 export function installCanvasDensity(game: any, canvas: any, info: any) {
-  const ratio = Math.min(3, Math.max(1, Number(info.pixelRatio) || 1));
+  // Desktop WeChat can report 1x for a game window that the client scales.
+  // Supersample there while preserving mobile's native rendering budget.
+  const minimum = /windows|mac/i.test(info.platform || "") ? 2 : 1;
+  const ratio = Math.min(3, Math.max(minimum, Number(info.pixelRatio) || 1));
   const renderer = game.renderer,
     context = canvas.getContext("2d");
   const set = context.setTransform.bind(context);

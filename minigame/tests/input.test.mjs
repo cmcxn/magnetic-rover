@@ -30,8 +30,9 @@ const compiled = ts.transpileModule(
     },
   },
 ).outputText;
-function harness() {
+function harness({ launchQuery, connectOnStart = true } = {}) {
   let panel,
+    tutorial,
     now = 1000,
     post;
   const events = {},
@@ -39,6 +40,7 @@ function harness() {
     sent = [];
   const wx = {
     getWindowInfo: () => ({ windowWidth: 844, windowHeight: 390 }),
+    getLaunchOptionsSync: () => ({ query: launchQuery }),
     getStorageSync: () => "",
     setStorageSync() {},
     removeStorageSync() {},
@@ -96,6 +98,9 @@ function harness() {
     EntryGuide,
     GUIDE_KEY,
     TutorialScene: class {
+      constructor(model, dismiss) {
+        tutorial = { model, dismiss };
+      }
       press() {
         return false;
       }
@@ -149,26 +154,27 @@ function harness() {
   };
   vm.createContext(context);
   vm.runInContext(compiled, context);
-  panel.actions.connect();
-  const socket = sockets[0];
-  socket.handlers.open();
   const deliver = (message) =>
-    socket.handlers.message({ data: JSON.stringify(message) });
-  deliver({
-    type: "welcome",
-    id: "me",
-    token: "test",
-    roomId: "1",
-    role: "player",
-  });
-  deliver({
-    type: "state",
-    phase: "playing",
-    remaining: 100,
-    players: [{ id: "me", name: "我", cooldown: 0, stun: 0, boost: 0 }],
-    stations: [],
-    batteries: [],
-  });
+    sockets[0].handlers.message({ data: JSON.stringify(message) });
+  if (connectOnStart) {
+    panel.actions.connect();
+    sockets[0].handlers.open();
+    deliver({
+      type: "welcome",
+      id: "me",
+      token: "test",
+      roomId: "1",
+      role: "player",
+    });
+    deliver({
+      type: "state",
+      phase: "playing",
+      remaining: 100,
+      players: [{ id: "me", name: "我", cooldown: 0, stun: 0, boost: 0 }],
+      stations: [],
+      batteries: [],
+    });
+  }
   const touch = (kind, id, x, y = 220) =>
     events[kind]({
       changedTouches: [{ identifier: id, clientX: x, clientY: y }],
@@ -179,6 +185,8 @@ function harness() {
     context,
     sent,
     deliver,
+    actions: panel.actions,
+    tutorial,
     tick() {
       now += 50;
       post();
@@ -188,6 +196,28 @@ function harness() {
     },
   };
 }
+test("opening page shows a dismissible guide and starts the existing profile flow", () => {
+  const h = harness({ connectOnStart: false });
+  assert.equal(h.model.openingScreen, true);
+  h.actions.showOpeningGuide();
+  assert.equal(h.tutorial.model().visible, true);
+  assert.equal(h.tutorial.model().canClose, true);
+  h.tutorial.dismiss();
+  assert.equal(h.tutorial.model().visible, false);
+  assert.equal(h.model.openingScreen, true);
+  h.actions.startGame();
+  assert.equal(h.model.openingScreen, false);
+  assert.equal(h.sent.length, 0);
+});
+test("valid friend invites bypass the opening screen on launch and resume", () => {
+  const query = { roverRoom: "000015", roverServer: "cloudbase" };
+  assert.equal(harness({ launchQuery: query, connectOnStart: false }).model.openingScreen, false);
+  const h = harness({ connectOnStart: false });
+  h.events.Show({ query: { roverRoom: "000015" } });
+  assert.equal(h.model.openingScreen, true);
+  h.events.Show({ query });
+  assert.equal(h.model.openingScreen, false);
+});
 test("boost finger release keeps driving owner and movement; a held third finger cannot steal it", () => {
   const h = harness();
   h.touch("TouchStart", 1, 120);

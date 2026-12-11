@@ -21,6 +21,7 @@ import {
   orbLiquid,
 } from "../../client/src/presentation";
 export interface PanelModel {
+  openingScreen?: boolean;
   build?: string;
   connected: boolean;
   speed?: number;
@@ -47,6 +48,8 @@ export interface PanelModel {
   age: number;
 }
 export interface PanelActions {
+  startGame?(): void;
+  showOpeningGuide?(): void;
   showGuide?(): void;
   connect(): void;
   selectServer?(cloudBase: boolean): void;
@@ -110,6 +113,9 @@ export class CartoonPanel extends Phaser.Scene {
     this.actions = actions;
     this.joystick = joystick;
     this.insets = insets;
+  }
+  preload() {
+    this.load.image("opening-island", "art/cartoon/opening-island.png");
   }
   create() {
     this.menu = this.add.container(0, 0);
@@ -195,6 +201,7 @@ export class CartoonPanel extends Phaser.Scene {
     secondary = false,
     enabled = true,
     h = 46,
+    fontSize = 19,
   ) {
     const start =
       enabled &&
@@ -219,7 +226,7 @@ export class CartoonPanel extends Phaser.Scene {
       x + w / 2,
       y + h / 2,
       label,
-      19,
+      fontSize,
       secondary || start ? "#203a55" : "#ffffff",
     )
       .setOrigin(0.5)
@@ -285,6 +292,10 @@ export class CartoonPanel extends Phaser.Scene {
       return;
     }
     this.menu.setVisible(true);
+    if (m.openingScreen) {
+      this.renderOpening();
+      return;
+    }
     const { left, right, top } = this.insets();
     const availableW = this.scale.width - left - right - 12,
       availableH = this.scale.height - top - 30;
@@ -723,6 +734,33 @@ export class CartoonPanel extends Phaser.Scene {
       ).setOrigin(0.5);
     }
   }
+  private renderOpening() {
+    const { width, height } = this.scale;
+    const { left, right, top, capsuleBottom } = this.insets();
+    const safeTop = Math.max(top, capsuleBottom ?? 0, 8);
+    const availableWidth = width - left - right;
+    const availableHeight = height - safeTop - 16;
+    const scale = Math.min(availableWidth / 860, availableHeight / 384);
+    const x = left + (availableWidth - 860 * scale) / 2;
+    const y = safeTop + (availableHeight - 384 * scale) / 2;
+    this.menu.setPosition(x, y).setScale(scale);
+    this.paint.fillStyle(0x6bc6ed).fillRect(-x / scale, -y / scale, width / scale, height / scale);
+
+    const art = this.textures.exists("opening-island") ? "opening-island" : "island";
+    if (this.textures.exists(art)) {
+      const frame = this.textures.get(art).get();
+      const artScale = Math.min(467 / frame.width, 404 / frame.height);
+      this.menu.add(this.add.image(231, 189, art).setScale(artScale));
+    }
+
+    this.rounded(this.paint, 484, 27, 367, 314, UI.cream, 28);
+    this.text(667.5, 100, GAME_NAME, 34, "#163149").setOrigin(0.5);
+    this.text(667.5, 145, "100 秒抢运赛 · 2–8 人同场", 18, "#203a55").setOrigin(0.5);
+    if (this.actions.startGame)
+      this.button(507, 182, 321, "▶  开始游戏", this.actions.startGame, false, true, 59, 27);
+    if (this.actions.showOpeningGuide)
+      this.button(507, 259, 321, "玩法说明", this.actions.showOpeningGuide, true, true, 49, 22);
+  }
   private label(
     key: string,
     x: number,
@@ -768,6 +806,8 @@ export class CartoonPanel extends Phaser.Scene {
       me = m.state?.players.find((p) => p.id === m.self);
     this.renderReviewNotice(m.reviewNotice);
     const signature = JSON.stringify([
+      m.openingScreen,
+      this.textures.exists("opening-island"),
       this.textures.exists("rover"),
       m.connected,
       m.retryWarmup,
@@ -1134,7 +1174,7 @@ export class CartoonPanel extends Phaser.Scene {
     } else {
       const badgeRight = w - right - 10;
       const badgeTop = Math.max(8, top, capsuleBottom ?? 0) + 10;
-      if (m.connected || m.warmingUp) {
+      if (!m.openingScreen && (m.connected || m.warmingUp)) {
         const online = m.connected;
         const width = online ? 76 : 34;
         const cx = badgeRight - width / 2;
@@ -1157,7 +1197,7 @@ export class CartoonPanel extends Phaser.Scene {
         this.label("build", w - right, h - 28, m.build, 10, "#fff8e7")
           .setOrigin(1, 0.5)
           .setStroke("#19374c", 2);
-      this.label(
+      if (!m.openingScreen) this.label(
         "status",
         w / 2,
         h - 12,

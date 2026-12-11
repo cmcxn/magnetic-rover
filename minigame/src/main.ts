@@ -28,6 +28,7 @@ declare const canvas: HTMLCanvasElement;
 const windowInfo = () =>
   wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
 const info = windowInfo();
+const platform = wx.getDeviceInfo?.()?.platform || info.platform || "";
 const readCapsuleBottom = () => wx.getMenuButtonBoundingClientRect?.().bottom || 0;
 let viewport = landscapeViewport(info, readCapsuleBottom()) ?? {
   width: info.windowWidth, height: info.windowHeight,
@@ -55,6 +56,7 @@ let rooms: RoomSummary[] = [],
   state: State | null = null,
   self = "",
   roomId: string | null = null;
+let openingPage: "home" | "guide" | null = "home";
 let panel: CartoonPanel,
   active = true,
   lastSnapshot = 0,
@@ -114,6 +116,7 @@ function receiveRoomInvite(query?: Record<string, string>) {
   if (!query || !/^\d{6,}$/.test(query.roverRoom ?? "")) return;
   const server = query.roverServer;
   if (server !== "wechat" && server !== "cloudbase") return;
+  openingPage = null;
   roomInvite = { roomId: query.roverRoom, server };
   joinInvitedRoom();
 }
@@ -121,19 +124,20 @@ const entryGuide = new EntryGuide(wx.getStorageSync(GUIDE_KEY) === "yes", () =>
   wx.setStorageSync(GUIDE_KEY, "yes"),
 );
 const tutorial = new TutorialScene(
-  () => ({
-    ...entryGuide.view(Date.now()),
-    visible:
-      active &&
-      state?.phase === "lobby" &&
-      !spectator &&
-      entryGuide.view(Date.now()).visible,
-    ready:
-      active && state?.phase === "lobby" && !spectator
-        ? state.players.find((p) => p.id === self)?.readyIn
-        : undefined,
-  }),
-  () => entryGuide.close(Date.now()),
+  () => {
+    if (openingPage === "guide") return { visible: active, canClose: true, seconds: 0, fromOpening: true };
+    const guide = entryGuide.view(Date.now());
+    const lobby = active && state?.phase === "lobby" && !spectator ? state : null;
+    return {
+      ...guide,
+      visible: Boolean(lobby) && guide.visible,
+      ready: lobby?.players.find((p) => p.id === self)?.readyIn,
+    };
+  },
+  () => {
+    if (openingPage === "guide") openingPage = "home";
+    else entryGuide.close(Date.now());
+  },
 );
 const sounds = new WeChatSounds(wx);
 console.info(
@@ -482,13 +486,12 @@ warmup.onChange = () => {
 panel = new CartoonPanel(
   () => ({
     build: __ROVER_BUILD__,
+    openingScreen: openingPage !== null,
     connected,
     selfVisual: world.predictedPlayer?.(),
     keyboardEnabled:
       typeof wx.onKeyDown === "function" &&
-      /windows|mac|devtools/i.test(
-        wx.getDeviceInfo?.().platform || windowInfo().platform || "",
-      ),
+      /windows|mac|devtools/i.test(platform),
     status: warmup.failed ? warmup.message : status,
     warmingUp: !connected && warmup.waiting,
     retryWarmup: warmup.failed,
@@ -511,6 +514,8 @@ panel = new CartoonPanel(
     age: Date.now() - lastSnapshot,
   }),
   {
+    startGame: () => { openingPage = null; },
+    showOpeningGuide: () => { openingPage = "guide"; },
     connect: () => {
       if (socket || reviewingName) return;
       notice = "";
@@ -762,7 +767,7 @@ const game = new Phaser.Game({
   scene: [world, panel, tutorial],
   callbacks: {
     postBoot: (g) => {
-      canvasRatio = installCanvasDensity(g, canvas, info);
+      canvasRatio = installCanvasDensity(g, canvas, { ...info, platform });
       g.scene.start("panel");
       g.scene.start("tutorial");
     },
@@ -829,6 +834,15 @@ Object.defineProperty(GameGlobal, "roverSpike", {
     endpoint: socketEndpoint(),
     cloudBaseAvailable: warmup.cloudBaseAvailable,
     connected,
+    openingPage,
+    display: {
+      platform,
+      ratio: canvasRatio,
+      logicalWidth: game.scale.width,
+      logicalHeight: game.scale.height,
+      canvasWidth: canvas.width,
+      canvasHeight: canvas.height,
+    },
     audio: sounds.diagnostics,
     visuals: world.vehicleDiagnostics,
     status,

@@ -25,6 +25,7 @@ for (const name of ["weapp-adapter.LICENSE", "Phaser.LICENSE"])
 await cp("client/public/assets/cartoon", "minigame/dist/art/cartoon", {
   recursive: true,
 });
+await cp("minigame/assets/opening-island.png", "minigame/dist/art/cartoon/opening-island.png");
 await buildAudio("client/public/assets/audio", "minigame/dist/art/audio");
 await build({
   entryPoints: ["minigame/src/platform.js"],
