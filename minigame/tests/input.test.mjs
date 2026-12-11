@@ -30,7 +30,7 @@ const compiled = ts.transpileModule(
     },
   },
 ).outputText;
-function harness({ launchQuery, connectOnStart = true } = {}) {
+function harness({ launchQuery, connectOnStart = true, savedToken = "" } = {}) {
   let panel,
     tutorial,
     now = 1000,
@@ -38,12 +38,15 @@ function harness({ launchQuery, connectOnStart = true } = {}) {
   const events = {},
     sockets = [],
     sent = [];
+  const timers = new Map();
+  let timerId = 0;
+  const storage = new Map([["rover.spike.token:wss://cb.chenmin.org/ws?wechat=1", savedToken]]);
   const wx = {
     getWindowInfo: () => ({ windowWidth: 844, windowHeight: 390 }),
     getLaunchOptionsSync: () => ({ query: launchQuery }),
-    getStorageSync: () => "",
-    setStorageSync() {},
-    removeStorageSync() {},
+    getStorageSync: (key) => storage.get(key) ?? "",
+    setStorageSync: (key, value) => storage.set(key, value),
+    removeStorageSync: (key) => storage.delete(key),
     setClipboardData() {},
     showModal() {},
     connectSocket: () => {
@@ -112,8 +115,11 @@ function harness({ launchQuery, connectOnStart = true } = {}) {
     FrameMetrics,
     wx,
     GameGlobal: { roverWarmup: { endpoint: "wss://cb.chenmin.org/ws", join: (action) => action(), reconcile() {} } },
-    setTimeout: () => 0,
-    clearTimeout: () => {},
+    setTimeout: (callback, delay) => {
+      timers.set(++timerId, { callback, delay });
+      return timerId;
+    },
+    clearTimeout: (id) => timers.delete(id),
     canvas: {},
     Date: { now: () => now },
     console: { info() {}, warn() {}, error() {} },
@@ -187,6 +193,13 @@ function harness({ launchQuery, connectOnStart = true } = {}) {
     deliver,
     actions: panel.actions,
     tutorial,
+    open: () => sockets[0].handlers.open(),
+    runNextTimer() {
+      const [id, timer] = [...timers].sort((a, b) => a[1].delay - b[1].delay)[0];
+      timers.delete(id);
+      timer.callback();
+    },
+    storage,
     tick() {
       now += 50;
       post();
@@ -217,6 +230,32 @@ test("valid friend invites bypass the opening screen on launch and resume", () =
   assert.equal(h.model.openingScreen, true);
   h.events.Show({ query });
   assert.equal(h.model.openingScreen, false);
+});
+test("a stale connection is retried with the same player token", () => {
+  const h = harness({ connectOnStart: false, savedToken: "resume-token" });
+  h.actions.connect();
+  h.open();
+  h.deliver({ type: "error", message: "Guest already connected; close the other tab first" });
+  assert.match(h.model.status, /重连/);
+  h.runNextTimer();
+  assert.deepEqual(h.sent.map((message) => message.token), ["resume-token", "resume-token"]);
+  h.deliver({ type: "welcome", id: "me", token: "resume-token", roomId: "000015", role: "player" });
+  assert.equal(h.model.roomId, "000015");
+  assert.equal(h.model.notice, "");
+});
+test("a live competing connection stops after bounded retries and keeps the player token", () => {
+  const h = harness({ connectOnStart: false, savedToken: "resume-token" });
+  h.actions.connect();
+  h.open();
+  const error = { type: "error", message: "Guest already connected; close the other tab first" };
+  for (let i = 0; i < 3; i++) {
+    h.deliver(error);
+    h.runNextTimer();
+  }
+  h.deliver(error);
+  assert.equal(h.sent.filter((message) => message.type === "join").length, 4);
+  assert.match(h.model.notice, /关闭另一个游戏窗口/);
+  assert.ok([...h.storage.values()].includes("resume-token"));
 });
 test("boost finger release keeps driving owner and movement; a held third finger cannot steal it", () => {
   const h = harness();

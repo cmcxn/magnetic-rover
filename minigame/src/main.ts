@@ -138,6 +138,7 @@ const tutorial = new TutorialScene(
     if (openingPage === "guide") openingPage = "home";
     else entryGuide.close(Date.now());
   },
+  () => viewport,
 );
 const sounds = new WeChatSounds(wx);
 console.info(
@@ -216,10 +217,15 @@ function resetInput() {
 }
 let connectionAttempt = 0;
 let joinTimeout: ReturnType<typeof setTimeout> | undefined;
+let joinRetryTimer: ReturnType<typeof setTimeout> | undefined;
+const joinRetryDelays = [500, 1000, 2000];
+const duplicateConnection = "Guest already connected; close the other tab first";
 
 function disconnect() {
   connectionAttempt++;
   clearTimeout(joinTimeout);
+  clearTimeout(joinRetryTimer);
+  joinRetryTimer = undefined;
   resetInput();
   connected = false;
   const previous = socket;
@@ -267,10 +273,12 @@ function connect() {
 function attachSocket(current: any, endpoint: string) {
   socket = current;
   const tokenKey = "rover.spike.token:" + endpoint;
+  const savedToken = wx.getStorageSync(tokenKey) || undefined;
   const decoder = new StateDecoder();
   let negotiated = 1,
     welcomed = false,
-    fullRequestedAt = -Infinity;
+    fullRequestedAt = -Infinity,
+    retryIndex = 0;
 
   function loginFailed() {
     if (socket !== current) return;
@@ -287,7 +295,7 @@ function attachSocket(current: any, endpoint: string) {
   current.onOpen(() => {
     if (socket !== current) return;
     status = "已连接，正在进入大厅";
-    join({ token: wx.getStorageSync(tokenKey) || undefined });
+    join({ token: savedToken });
   });
   current.onMessage((event: any) => {
     if (socket !== current) return;
@@ -329,6 +337,8 @@ function attachSocket(current: any, endpoint: string) {
     } else if (data.type === "welcome") {
       negotiated = data.protocolVersion ?? 1;
       clearTimeout(joinTimeout);
+      clearTimeout(joinRetryTimer);
+      joinRetryTimer = undefined;
       welcomed = true;
       connected = true;
       decoder.reset(typeof data.roomId === "string" ? data.roomId : undefined);
@@ -370,15 +380,25 @@ function attachSocket(current: any, endpoint: string) {
       ping = null;
     } else if (data.type === "error") {
       if (data.code === "ready_warning") return;
+      if (!welcomed && (data.message === duplicateConnection || data.message === "Guest already connected")) {
+        if (joinRetryTimer !== undefined) return;
+        const delay = joinRetryDelays[retryIndex++];
+        if (savedToken && !requestedCode && delay !== undefined) {
+          status = "上一次连接正在释放，正在重连…";
+          joinRetryTimer = setTimeout(() => {
+            joinRetryTimer = undefined;
+            if (socket === current && !welcomed) join({ token: savedToken });
+          }, delay);
+        } else {
+          disconnect();
+          showNotice("车手仍在线，请关闭另一个游戏窗口，或稍后重试");
+        }
+        return;
+      }
       if (!welcomed) disconnect();
       if (typeof data.message === "string") showNotice(data.message);
       uiKey = "";
       console.warn("[rover] server", data.message);
-      if (data.message === "Guest already connected") {
-        wx.removeStorageSync(tokenKey);
-        disconnect();
-        status = "身份仍在线，请稍后点连接重试";
-      }
     }
   });
   current.onError((e: any) => {
