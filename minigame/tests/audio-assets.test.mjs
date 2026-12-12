@@ -56,3 +56,29 @@ test("motor source has immediate audible energy and native export retains a full
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("all three deposit tiers and the full-cargo cue are bundled as distinct short WAVs", async () => {
+  const { buildAudio } = await import("../audio-assets.mjs");
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = await mkdtemp(join(tmpdir(), "rover-recycle-"));
+  try {
+    await buildAudio(new URL("../../client/public/assets/audio/", import.meta.url).pathname, dir);
+    const sounds = await Promise.all(
+      ["deposit", "deposit-medium", "deposit-full", "cargo-full"].map((name) =>
+        readFile(join(dir, name + ".wav")),
+      ),
+    );
+    assert.equal(new Set(sounds.map((sound) => sound.length)).size, sounds.length);
+    for (const sound of sounds) {
+      assert.equal(sound.readUInt32LE(24), 22050);
+      assert.equal(sound.readUInt16LE(22), 1);
+      assert.equal(sound.readUInt16LE(34), 16);
+      assert.equal(sound.readInt16LE(sound.length - 2), 0);
+      assert.ok(sound.length < 30 * 1024);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

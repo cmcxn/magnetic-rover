@@ -64,6 +64,7 @@ export function compactWav(input, limitSeconds = Infinity) {
 export async function buildAudio(source, destination) {
   await mkdir(destination, { recursive: true });
   for (const name of SOUND_NAMES) {
+    if (name === "deposit") continue;
     let data = await readFile(
       join(source, (name === "boost" ? "boost-engine" : name) + ".wav"),
     );
@@ -80,6 +81,12 @@ export async function buildAudio(source, destination) {
     await writeFile(
       join(destination, name + ".wav"),
       compactWav(data, name === "pickup" ? 0.22 : Infinity),
+    );
+  }
+  for (const name of ["deposit", "deposit-medium", "deposit-full", "cargo-full"]) {
+    await copyFile(
+      new URL(`./assets/audio/${name}.wav`, import.meta.url),
+      join(destination, name + ".wav"),
     );
   }
   await copyFile(join(source, "ASTON-MARTIN-LICENSE.txt"), join(destination, "ASTON-MARTIN-LICENSE.txt"));

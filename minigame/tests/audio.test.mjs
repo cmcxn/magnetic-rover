@@ -4,6 +4,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import ts from "../../client/node_modules/typescript/lib/typescript.js";
 import { pickupCount } from "../../client/src/types.ts";
+import { CARGO_CAPACITY, recycleCue } from "../src/recycle-feedback.ts";
 const source = fs.readFileSync(
   new URL("../src/audio.ts", import.meta.url),
   "utf8",
@@ -63,7 +64,7 @@ function harness(enabled = true) {
       return c;
     },
   };
-  const sandbox = { exports: {}, pickupCount, console: { warn() {} } };
+  const sandbox = { exports: {}, pickupCount, CARGO_CAPACITY, recycleCue, console: { warn() {} } };
   vm.createContext(sandbox);
   vm.runInContext(code + ";globalThis.Audio=WeChatSounds", sandbox);
   const audio = new sandbox.Audio(api, () => now);
@@ -93,14 +94,14 @@ test("native audio starts only after a gesture and reuses a bounded pool", () =>
   h.audio.play("pickup");
   assert.equal(h.contexts.length, 0);
   h.audio.unlock();
-  assert.equal(h.contexts.length, 6);
+  assert.equal(h.contexts.length, 9);
   h.audio.play("pickup");
   h.audio.play("pickup");
   assert.equal(h.contexts.find((c) => c.src.endsWith("pickup.wav")).plays, 1);
   h.advance(250);
   h.audio.play("pickup");
   h.audio.unlock();
-  assert.equal(h.contexts.length, 6);
+  assert.equal(h.contexts.length, 9);
   assert.ok(
     h.contexts.every(
       (c) => c.src.startsWith("art/audio/") && c.obeyMuteSwitch === false,
@@ -135,7 +136,7 @@ test("server event transitions trigger six effects, not first snapshots or cargo
     "me",
   );
   h.audio.update(state(), { ...state(), phase: "finished" }, "me");
-  assert.ok(h.contexts.every((c) => c.plays === 1));
+  assert.equal(h.contexts.filter((c) => c.plays === 1).length, 6);
 });
 test("room or round changes silently baseline instead of replaying rewards", () => {
   const h = harness();
@@ -181,7 +182,7 @@ test("saved mute creates no native contexts until explicitly enabled", () => {
   h.audio.unlock();
   assert.equal(h.contexts.length, 0);
   h.audio.toggle();
-  assert.equal(h.contexts.length, 6);
+  assert.equal(h.contexts.length, 9);
 });
 test("native errors are visible in read-only diagnostics, missing API cannot crash game", () => {
   const h = harness();
@@ -257,4 +258,19 @@ test('held engine changes revs without restarting the recording',()=>{
 test('native engine stops on finished and lobby snapshots without waiting for render',()=>{
  const h=harness();h.audio.unlock();const c=h.contexts.find(c=>c.src.endsWith('boost.wav'));
  for(const phase of ['finished','lobby']){h.audio.setBoosting(true);h.audio.update({phase:'playing',players:[{id:'me'}]},{phase,players:[{id:'me'}]},'me');assert.equal(c.loop,false);assert.equal(h.audio.boostLoop,false);}
+});
+
+test("full cargo plays once and each deposit amount selects its own cue", () => {
+  const h = harness();
+  h.audio.unlock();
+  h.audio.update(state({ cargo: 19, pickupSeq: 19 }), state({ cargo: 20, pickupSeq: 20 }), "me");
+  h.advance(300);
+  h.audio.update(state({ cargo: 20 }), state({ cargo: 20 }), "me");
+  for (const [amount, sound] of [[1, "deposit"], [8, "deposit-medium"], [20, "deposit-full"]]) {
+    h.advance(300);
+    h.audio.update(state({ cargo: amount }), state({ score: amount }), "me");
+    assert.equal(h.contexts.find((c) => c.src.endsWith(`/${sound}.wav`))?.plays, 1);
+  }
+  assert.equal(h.contexts.find((c) => c.src.endsWith("/cargo-full.wav"))?.plays, 1);
+  assert.equal(h.contexts.find((c) => c.src.endsWith("/pickup.wav"))?.plays, 0);
 });

@@ -7,8 +7,10 @@ import { installCanvasDensity } from "./density";
 import { landscapeViewport } from "./viewport";
 import Phaser from "phaser";
 import { WeChatSounds } from "./audio";
+import { RecycleEffects } from "./recycle-effects";
 import { CartoonPanel } from "./panel";
 import { resultShareMessage } from "./result-share";
+import { ResultHold } from "./result-hold";
 import { centeredSharePreview } from "./share-preview";
 import { skillView } from "../../client/src/presentation";
 import { World } from "../../client/src/world";
@@ -56,6 +58,8 @@ let rooms: RoomSummary[] = [],
   state: State | null = null,
   self = "",
   roomId: string | null = null;
+const resultHold = new ResultHold();
+const displayState = () => resultHold.view(state, Date.now());
 let openingPage: "home" | "guide" | null = "home";
 let panel: CartoonPanel,
   active = true,
@@ -83,8 +87,9 @@ const inviteServer = () => warmup.endpoint ? "cloudbase" : "wechat";
 const serverLabel = (server: ReturnType<typeof inviteServer>) =>
   server === "cloudbase" ? "腾讯云服务器" : "微信云服务器";
 function shareMessage() {
-  if (state?.phase === "finished")
-    return resultShareMessage(state, self, () => wx.createCanvas());
+  const shown = displayState();
+  if (shown?.phase === "finished")
+    return resultShareMessage(shown, self, () => wx.createCanvas());
   const imageUrl = centeredSharePreview(canvas, () => wx.createCanvas());
   if (!roomId || state?.phase !== "lobby") return { title: "来玩磁力小车", imageUrl };
   const server = inviteServer();
@@ -127,7 +132,8 @@ const tutorial = new TutorialScene(
   () => {
     if (openingPage === "guide") return { visible: active, canClose: true, seconds: 0, fromOpening: true };
     const guide = entryGuide.view(Date.now());
-    const lobby = active && state?.phase === "lobby" && !spectator ? state : null;
+    const shown = displayState();
+    const lobby = active && shown?.phase === "lobby" && !spectator ? shown : null;
     return {
       ...guide,
       visible: Boolean(lobby) && guide.visible,
@@ -149,6 +155,7 @@ let frameSample: FrameSample | null = null;
 let scenePeakMs = 0,
   measuredScenePeakMs = 0;
 const joystick = new FloatingJoystick();
+let recycleEffects: RecycleEffects | undefined;
 const world = new (class extends World {
   preload() {
     console.info("[rover] build", __ROVER_BUILD__);
@@ -168,9 +175,14 @@ const world = new (class extends World {
   }
   private nextVehicleLog = 0;
   private vehicleLogs = 0;
+  create() {
+    super.create();
+    recycleEffects = new RecycleEffects(this, joystick);
+  }
   update(time: number, delta: number) {
     const started = Date.now();
     super.update(time, delta);
+    recycleEffects?.draw(active && started - lastSnapshot <= 1200, viewport, started, panel?.leaderboardBounds);
     if (
       this.state?.phase === "playing" &&
       time >= this.nextVehicleLog &&
@@ -232,7 +244,9 @@ function disconnect() {
   socket = undefined;
   previous?.close({});
   state = null;
+  resultHold.reset();
   world.state = null;
+  recycleEffects?.reset();
   roomId = null;
   rooms = [];
   ping = null;
@@ -350,7 +364,9 @@ function attachSocket(current: any, endpoint: string) {
       entryGuide.enter(data.role === "player" ? roomId : null, Date.now());
       world.spectating = spectator;
       state = null;
+      resultHold.reset();
       world.state = null;
+      recycleEffects?.reset();
       world.self = self;
       resetInput();
       status = roomId ? "已进入房间" : "已连接 · 房间大厅";
@@ -366,10 +382,15 @@ function attachSocket(current: any, endpoint: string) {
       if (recovery) {
         world.resetStateBaseline(data);
         state = data;
+        recycleEffects?.reset();
       }
-      if (active) sounds.update(state, data, self);
+      if (active) {
+        sounds.update(state, data, self);
+        if (!spectator) recycleEffects?.receive(state, data, self, Date.now());
+      }
       const gained = pickupCount(state, data, self);
       if (gained) world.pickupFeedback(gained);
+      resultHold.observe(data, Date.now());
       state = data;
       world.state = data;
       world.self = self;
@@ -521,7 +542,7 @@ panel = new CartoonPanel(
     name,
     color,
     rooms,
-    state,
+    state: displayState(),
     self,
     roomId,
     spectator,
@@ -530,6 +551,7 @@ panel = new CartoonPanel(
     rtt,
     networkTimedOut,
     speed: world.speed,
+    recycleScoreScale: recycleEffects?.scoreScale(Date.now()),
     fps: frameSample?.fps ?? null,
     age: Date.now() - lastSnapshot,
   }),
@@ -562,7 +584,12 @@ panel = new CartoonPanel(
       wx.setStorageSync("rover.color", color);
     },
     send,
+    again: () => {
+      resultHold.dismiss();
+      if (state?.phase === "finished") send({ type: "again" });
+    },
     leave: () => {
+      resultHold.dismiss();
       resetInput();
       send({ type: "leave_room" });
     },
@@ -596,7 +623,7 @@ panel = new CartoonPanel(
       wx.shareAppMessage(shareMessage());
     },
     shareResult: () => {
-      if (state?.phase !== "finished") return;
+      if (displayState()?.phase !== "finished") return;
       const message = shareMessage();
       if (typeof wx.shareAppMessage !== "function" || !message.imageUrl) {
         showNotice("暂时无法分享成绩图，请稍后重试");
@@ -761,6 +788,7 @@ wx.onHide(() => {
   viewportChecks.forEach(clearTimeout);
   resetInput();
   active = false;
+  recycleEffects?.reset();
   sounds.setActive(false);
   rtt = null;
   ping = null;

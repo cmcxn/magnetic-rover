@@ -1,9 +1,13 @@
 import { pickupCount, type State } from "../../client/src/types";
+import { CARGO_CAPACITY, recycleCue } from "./recycle-feedback";
 const names = [
   "pickup",
   "boost",
   "hit",
   "deposit",
+  "deposit-medium",
+  "deposit-full",
+  "cargo-full",
   "countdown",
   "result",
 ] as const;
@@ -154,9 +158,12 @@ export class WeChatSounds {
       b = next.players.find((p) => p.id === id);
     if (prev.phase !== "playing" || next.phase !== "playing" || !a || !b)
       return;
-    if (b.score > a.score) this.play("deposit");
+    const cue = recycleCue(prev, next, id);
+    if (cue?.deposit)
+      this.play(cue.deposit >= CARGO_CAPACITY ? "deposit-full" : cue.deposit >= 5 ? "deposit-medium" : "deposit");
+    else if (cue?.full) this.play("cargo-full");
     else if (b.hitSeq > (a.hitSeq ?? 0)) this.play("hit");
-    if (pickupCount(prev, next, id) > 0) this.play("pickup");
+    if (!cue?.full && pickupCount(prev, next, id) > 0) this.play("pickup");
     if (b.energy === undefined && b.cooldown > a.cooldown + 0.2)
       this.play("boost");
     if (

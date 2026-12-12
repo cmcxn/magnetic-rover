@@ -6,6 +6,7 @@ import ts from "../../client/node_modules/typescript/lib/typescript.js";
 import * as presentation from "../../client/src/presentation.ts";
 import * as types from "../../client/src/types.ts";
 import { lobbyCardLayout } from "../src/lobby-layout.ts";
+import { CARGO_CAPACITY } from "../src/recycle-feedback.ts";
 const source = fs.readFileSync(
   new URL("../src/panel.ts", import.meta.url),
   "utf8",
@@ -40,6 +41,7 @@ function harness() {
     exports: {},
     ...presentation,
     lobbyCardLayout,
+    CARGO_CAPACITY,
     ...types,
     Phaser: { Scene: class {} },
   };
@@ -67,6 +69,7 @@ function harness() {
       "rename",
       "color",
       "send",
+      "again",
       "leave",
       "boost",
       "joinCode",
@@ -171,6 +174,35 @@ test("playing boost uses circular hit target and remains separate from joystick"
   );
   assert.equal(p.press(boost.x, boost.y), true);
   assert.equal(calls.at(-1)[0], "boost");
+});
+test("cargo HUD shows the capacity, then clears the full marker after a deposit", () => {
+  const { p, model } = harness();
+  const shown = [];
+  const label = p.label.bind(p);
+  p.label = (key, x, y, value, ...style) => {
+    shown.push([key, value]);
+    return label(key, x, y, value, ...style);
+  };
+  model.connected = true;
+  model.roomId = "1";
+  model.state = {
+    phase: "playing",
+    remaining: 100,
+    players: [{ id: "me", color: types.COLORS[0], cargo: 20, score: 0, cooldown: 0, stun: 0 }],
+    stations: [],
+    batteries: [],
+  };
+  p.update();
+  assert.ok(shown.some(([key, value]) => key === "cargo" && value === "20/20"));
+  assert.ok(shown.some(([key, value]) => key === "cargo-full" && value === "已满"));
+
+  shown.length = 0;
+  model.state.players[0].cargo = 0;
+  model.state.players[0].score = 20;
+  p.update();
+  assert.ok(shown.some(([key, value]) => key === "cargo" && value === "0/20"));
+  assert.ok(shown.some(([key, value]) => key === "score" && value === "20"));
+  assert.ok(!shown.some(([key]) => key === "cargo-full"));
 });
 test("room code is display-only and the share button remains tappable", () => {
   const { p, model, calls } = harness(),

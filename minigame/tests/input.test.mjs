@@ -1,5 +1,6 @@
 import { cloudSocketPath, cloudTarget } from "../src/cloud.ts";
 import { landscapeViewport } from "../src/viewport.ts";
+import { ResultHold } from "../src/result-hold.ts";
 import { StateDecoder } from "../../client/src/state-codec.ts";
 import { EntryGuide, GUIDE_KEY } from "../../client/src/onboarding.ts";
 import test from "node:test";
@@ -97,6 +98,8 @@ function harness({ launchQuery, connectOnStart = true, savedToken = "" } = {}) {
     cloudSocketPath,
     cloudTarget,
     landscapeViewport,
+    ResultHold,
+    resultShareMessage: (state) => ({ title: "成绩 " + state.results[0].score }),
     centeredSharePreview: () => "wxfile://preview.jpg",
     EntryGuide,
     GUIDE_KEY,
@@ -390,6 +393,19 @@ test("capsule share includes the room and server only in the room lobby", () => 
   assert.equal(card.title, "房间 000015 · 腾讯云服务器");
   assert.equal(card.query, "roverRoom=000015&roverServer=cloudbase");
   assert.equal(card.imageUrl, "wxfile://preview.jpg");
+});
+
+test("the score can be shared after the server returns to the room", () => {
+  const h = harness();
+  const base = { type: "state", roomId: "1", roundId: 1, players: [], stations: [], batteries: [] };
+  h.deliver({ ...base, phase: "finished", results: [{ id: "me", score: 20 }] });
+  h.deliver({ ...base, phase: "lobby" });
+  assert.equal(h.model.state.phase, "finished");
+  assert.equal(h.events.ShareAppMessage().title, "成绩 20");
+
+  h.actions.again();
+  assert.equal(h.model.state.phase, "lobby");
+  assert.ok(!h.sent.some((message) => message.type === "again"));
 });
 
 test("mini-game negotiates v2, shares decoder and heartbeat keeps lobby alive", () => {

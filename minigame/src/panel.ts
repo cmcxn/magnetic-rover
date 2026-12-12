@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { lobbyCardLayout } from "./lobby-layout";
+import { CARGO_CAPACITY, type Bounds } from "./recycle-feedback";
 import {
   GAME_NAME,
   COLORS,
@@ -25,6 +26,7 @@ export interface PanelModel {
   build?: string;
   connected: boolean;
   speed?: number;
+  recycleScoreScale?: number;
   selfVisual?: import("../../client/src/types").Player;
   keyboardEnabled?: boolean;
   soundEnabled?: boolean;
@@ -58,6 +60,7 @@ export interface PanelActions {
   rename(): void;
   color(value: string): void;
   send(message: object): void;
+  again(): void;
   leave(): void;
   boost(): void;
   joinCode(): void;
@@ -75,6 +78,7 @@ type Hit = {
 /** Platform shell only: every score and room phase comes from the same server as H5. */
 export class CartoonPanel extends Phaser.Scene {
   hits: Hit[] = [];
+  leaderboardBounds?: Bounds;
   private soundHit?: Hit;
   private guideHit?: Hit;
   private menu!: Phaser.GameObjects.Container;
@@ -512,7 +516,7 @@ export class CartoonPanel extends Phaser.Scene {
         391,
         192,
         "❯❯ 再来一局",
-        () => this.actions.send({ type: "again" }),
+        this.actions.again,
         false,
         !m.spectator,
         53,
@@ -839,6 +843,7 @@ export class CartoonPanel extends Phaser.Scene {
       this.renderMenu(m);
     }
     this.dynamic.clear();
+    this.leaderboardBounds = undefined;
     this.guideHit = undefined;
     for (const label of this.labels.values()) label.setVisible(false);
     if (m.state?.phase === "lobby" && !m.spectator && !me?.ready) {
@@ -948,14 +953,19 @@ export class CartoonPanel extends Phaser.Scene {
         14,
         "#ffe577",
         0,
-      ).setStroke("#3b4850", 2);
+      ).setStroke("#3b4850", 2).setScale(m.recycleScoreScale ?? 1);
+      const full = (me?.cargo ?? 0) >= CARGO_CAPACITY;
+      if (full) {
+        g.fillStyle(0x4f401f, 0.83).fillRoundedRect(rx + 53 * unit, py + 3, 61 * unit, 27, 6);
+        this.label("cargo-full", rx + 73 * unit, py + 24, "已满", 9, "#ffe577", 0);
+      }
       g.fillStyle(0xffd25b).fillRoundedRect(rx + 58 * unit, py + 10, 10, 16, 2);
       g.fillStyle(0xffecb4).fillRect(rx + 61 * unit, py + 7, 4, 3);
       this.label(
         "cargo",
         rx + 73 * unit,
-        py + 18,
-        `${me?.cargo ?? 0}/20`,
+        py + (full ? 11 : 18),
+        `${me?.cargo ?? 0}/${CARGO_CAPACITY}`,
         13,
         "#ffe577",
         0,
@@ -1033,12 +1043,19 @@ export class CartoonPanel extends Phaser.Scene {
         const rows = split ? Math.ceil(sorted.length / 2) : sorted.length;
         const boardX = split ? rx - 142 : rx;
         const rowHeight = split ? 21 : 23;
+        const boardY = ry + 41;
+        const boardWidth = split ? 284 : 142;
+        const boardHeight = rows * rowHeight + 12;
+        this.leaderboardBounds = {
+          left: boardX - 14, top: boardY - 14,
+          right: boardX + boardWidth + 14, bottom: boardY + boardHeight + 14,
+        };
         this.rounded(
           g,
           boardX,
-          ry + 41,
-          split ? 284 : 142,
-          rows * rowHeight + 12,
+          boardY,
+          boardWidth,
+          boardHeight,
           UI.navy,
           14,
         );
