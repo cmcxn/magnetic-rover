@@ -227,6 +227,7 @@ test("room code is display-only and the share button remains tappable", () => {
   p.update();
   const label = labels.find((t) => t.startsWith("房间码"));
   assert.equal(label, "房间码 000013");
+  assert.ok(labels.includes("邀请好友一起玩"));
   assert.equal(p.press(p.menu.x + 362 * p.menu.scaleX, p.menu.y + 117 * p.menu.scaleX), false);
   const share = p.hits.find((hit) => hit.action === p.actions.shareRoom);
   assert.ok(share);

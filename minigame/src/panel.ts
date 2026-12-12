@@ -551,7 +551,7 @@ export class CartoonPanel extends Phaser.Scene {
     } else if (m.state) {
       this.text(362, 117, `房间码 ${m.state.roomCode ?? m.roomId}`, 19)
         .setOrigin(0.5);
-      this.button(457, 96, 170, "分享给微信好友", this.actions.shareRoom, false, true, 42);
+      this.button(457, 96, 170, "邀请好友一起玩", this.actions.shareRoom, false, true, 42);
       const occupied = new Set(
         m.state.players.filter((p) => p.id !== m.self).map((p) => p.color),
       );
