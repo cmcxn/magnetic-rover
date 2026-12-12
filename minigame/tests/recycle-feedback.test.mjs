@@ -136,3 +136,48 @@ test("the label reads ahead of the large arrow and stays inside the viewport", (
     );
   }
 });
+
+test("the 3× arrow and its label both fit on a crowded 480×270 screen", () => {
+  const player = { x: 240, y: 140.4 };
+  const station = { x: 339.78, y: 146.27 };
+  const bounds = { left: 27, top: 36, right: 453, bottom: 255 };
+  const blocked = [
+    { left: 362, top: 164, right: 453, bottom: 255 },
+    { left: 27, top: 164, right: 118, bottom: 255 },
+    { left: 19, top: 47, right: 173, bottom: 201 },
+    { left: 216, top: 192, right: 468, bottom: 292 },
+    { left: 158, top: -4, right: 322, bottom: 116 },
+  ];
+  const arrow = recycleArrow(player, station, bounds, blocked, 22);
+  assert.ok(arrow);
+  assert.ok(arrow.label.x > arrow.points[0].x);
+  assert.ok(
+    Math.hypot(arrow.points[0].x - arrow.x, arrow.points[0].y - arrow.y) >=
+      35.99,
+  );
+});
+
+test("the direction label clears the full-cargo toast", () => {
+  const bounds = { left: 27, top: 36, right: 541, bottom: 305 };
+  const toast = { left: 212, top: 109, right: 356, bottom: 138 };
+  const controls = [
+    { left: 19, top: 47, right: 173, bottom: 201 },
+    { left: 313, top: 192, right: 547, bottom: 283 },
+    { left: 202, top: -4, right: 366, bottom: 116 },
+    toast,
+  ];
+  const arrow = recycleArrow(
+    { x: 284, y: 166.4 },
+    { x: 284, y: -70 },
+    bounds,
+    controls,
+    22,
+  );
+  assert.ok(arrow);
+  assert.ok(
+    arrow.label.y - 12 > toast.bottom ||
+      arrow.label.y + 12 < toast.top ||
+      arrow.label.x - 37 > toast.right ||
+      arrow.label.x + 37 < toast.left,
+  );
+});

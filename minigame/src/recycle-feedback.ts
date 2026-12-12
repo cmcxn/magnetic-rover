@@ -138,80 +138,97 @@ export function recycleArrow(
     right: Math.max(...vertices.map((p) => p.x)) + stroke,
     bottom: Math.max(...vertices.map((p) => p.y)) + stroke,
   };
-  // The text stays horizontal, ahead of the tip even on diagonal turns.
   const labelHalfWidth = 37;
   const labelHalfHeight = 12;
-  const labelLead =
-    12 * ARROW_SCALE +
-    stroke +
-    5 +
-    Math.abs(cos) * labelHalfWidth +
-    Math.abs(sin) * labelHalfHeight;
-  const labelOffset = { x: cos * labelLead, y: sin * labelLead };
-  const labelShape = {
-    left: labelOffset.x - labelHalfWidth,
-    right: labelOffset.x + labelHalfWidth,
-    top: labelOffset.y - labelHalfHeight,
-    bottom: labelOffset.y + labelHalfHeight,
-  };
-  const safe = {
-    left: bounds.left - Math.min(arrowShape.left, labelShape.left),
-    top: bounds.top - Math.min(arrowShape.top, labelShape.top),
-    right: bounds.right - Math.max(arrowShape.right, labelShape.right),
-    bottom: bounds.bottom - Math.max(arrowShape.bottom, labelShape.bottom),
-  };
-  if (safe.right <= safe.left || safe.bottom <= safe.top) return;
-
+  const tipGap = 12 * ARROW_SCALE + stroke + 5;
+  const ahead =
+    tipGap + Math.abs(cos) * labelHalfWidth + Math.abs(sin) * labelHalfHeight;
+  const across =
+    18 + Math.abs(sin) * labelHalfWidth + Math.abs(cos) * labelHalfHeight;
+  // On short screens the label can sit above or below the tip while staying ahead.
+  const labelOffsets = [
+    { x: cos * ahead, y: sin * ahead },
+    { x: cos * tipGap + sin * across, y: sin * tipGap - cos * across },
+    { x: cos * tipGap - sin * across, y: sin * tipGap + cos * across },
+  ];
   const rover = {
     left: player.x - roverRadius,
     top: player.y - roverRadius,
     right: player.x + roverRadius,
     bottom: player.y + roverRadius,
   };
-  const reserved: Bounds[] = [];
-  for (const rect of [...blocked, rover]) {
-    for (const shape of [arrowShape, labelShape]) {
-      reserved.push({
-        left: rect.left - shape.right,
-        top: rect.top - shape.bottom,
-        right: rect.right - shape.left,
-        bottom: rect.bottom - shape.top,
-      });
+  const obstacles = [...blocked, rover];
+  const lead = Math.max(74, roverRadius + 34);
+
+  for (const labelOffset of labelOffsets) {
+    const labelShape = {
+      left: labelOffset.x - labelHalfWidth,
+      right: labelOffset.x + labelHalfWidth,
+      top: labelOffset.y - labelHalfHeight,
+      bottom: labelOffset.y + labelHalfHeight,
+    };
+    const safe = {
+      left: bounds.left - Math.min(arrowShape.left, labelShape.left),
+      top: bounds.top - Math.min(arrowShape.top, labelShape.top),
+      right: bounds.right - Math.max(arrowShape.right, labelShape.right),
+      bottom: bounds.bottom - Math.max(arrowShape.bottom, labelShape.bottom),
+    };
+    if (safe.right <= safe.left || safe.bottom <= safe.top) continue;
+
+    const reserved: Bounds[] = [];
+    for (const rect of obstacles) {
+      for (const shape of [arrowShape, labelShape]) {
+        reserved.push({
+          left: rect.left - shape.right,
+          top: rect.top - shape.bottom,
+          right: rect.right - shape.left,
+          bottom: rect.bottom - shape.top,
+        });
+      }
+    }
+    const anchor = {
+      x: Math.max(safe.left, Math.min(safe.right, player.x + cos * lead)),
+      y: Math.max(safe.top, Math.min(safe.bottom, player.y + sin * lead)),
+    };
+    const place = closestFreePoint(anchor, safe, reserved);
+    if (place) {
+      const { x, y } = place;
+      return {
+        x,
+        y,
+        points: vertices.map((point) => ({ x: x + point.x, y: y + point.y })),
+        label: { x: x + labelOffset.x, y: y + labelOffset.y },
+      };
     }
   }
-  const available = (point: Point) =>
-    contains(safe, point) && !reserved.some((rect) => contains(rect, point));
-  const lead = Math.max(74, roverRadius + 34);
-  const anchor = {
-    x: Math.max(safe.left, Math.min(safe.right, player.x + cos * lead)),
-    y: Math.max(safe.top, Math.min(safe.bottom, player.y + sin * lead)),
-  };
+}
 
-  let place = available(anchor) ? anchor : undefined;
-  if (!place) {
-    const xs = [anchor.x, safe.left, safe.right];
-    const ys = [anchor.y, safe.top, safe.bottom];
-    for (const rect of reserved) {
-      xs.push(rect.left - 1, rect.right + 1);
-      ys.push(rect.top - 1, rect.bottom + 1);
-    }
-    let nearest = Infinity;
-    for (const x of xs) {
-      for (const y of ys) {
-        const offset = (x - anchor.x) ** 2 + (y - anchor.y) ** 2;
-        if (offset < nearest && available({ x, y })) {
-          nearest = offset;
-          place = { x, y };
-        }
+function closestFreePoint(
+  anchor: Point,
+  safe: Bounds,
+  blocked: readonly Bounds[],
+) {
+  const available = (point: Point) =>
+    contains(safe, point) && !blocked.some((rect) => contains(rect, point));
+  if (available(anchor)) return anchor;
+
+  const xs = [anchor.x, safe.left, safe.right];
+  const ys = [anchor.y, safe.top, safe.bottom];
+  for (const rect of blocked) {
+    xs.push(rect.left - 1, rect.right + 1);
+    ys.push(rect.top - 1, rect.bottom + 1);
+  }
+  let place: Point | undefined;
+  let nearest = Infinity;
+  for (const x of xs) {
+    if (x < safe.left || x > safe.right) continue;
+    for (const y of ys) {
+      const offset = (x - anchor.x) ** 2 + (y - anchor.y) ** 2;
+      if (offset < nearest && available({ x, y })) {
+        nearest = offset;
+        place = { x, y };
       }
     }
   }
-  if (!place) return;
-  const { x, y } = place;
-  return {
-    x,
-    y,
-    points: vertices.map((point) => ({ x: x + point.x, y: y + point.y })),
-    label: { x: x + labelOffset.x, y: y + labelOffset.y },
-  };
+  return place;
 }

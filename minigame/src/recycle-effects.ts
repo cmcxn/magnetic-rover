@@ -261,6 +261,7 @@ export class RecycleEffects {
       bottom: y + r + 5,
     });
     const projected = this.screen(station);
+    const toast = this.fullText.visible ? this.fullText.getBounds() : undefined;
     const arrow = recycleArrow(
       point,
       projected,
@@ -287,6 +288,16 @@ export class RecycleEffects {
           bottom: hud.timer.y + 108,
         },
         ...(leaderboard ? [leaderboard] : []),
+        ...(toast
+          ? [
+              {
+                left: toast.left - 4,
+                top: toast.top - 4,
+                right: toast.right + 4,
+                bottom: toast.bottom + 4,
+              },
+            ]
+          : []),
       ],
       roverRadius,
     );
