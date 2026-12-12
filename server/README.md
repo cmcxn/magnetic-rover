@@ -69,7 +69,7 @@ Clock regressions: test_clock.lua verifies execution-overhead drift, exact deadl
 
 ## Mobile and waiting-room regression update
 
-The current rules supersede the earlier boost-only collision and indefinitely-finished-room descriptions above. See `../PROTOCOL.md` for exact impact thresholds, RTT probe validation, ten-second results return and bounded FIFO waiting admission. Ordinary hits now drop 10% (1–2 batteries), boosted hits 25% (1–5), only for genuine closing motion. No rigid-body collision or client prediction is introduced.
+See `../PROTOCOL.md` for the current collision rules, RTT probe validation and bounded FIFO waiting admission. Ordinary impacts stun and push cars apart. Effective frontal boosts drop half the target's carried batteries, rounded up to a maximum of ten. A moving full car nudges collectable batteries sideways and they can be picked up after landing.
 
 `./server/test.sh` also runs `test_collisions.lua`, `test_lifecycle.lua`, `test_latency.lua` and `test_admission.lua`. `python tests/waiting_match.py` against an isolated running server exercises a real 100-second match plus ten-second result display, waiting estimates, automatic join and cancelled-waiter cleanup; it intentionally takes approximately 110 seconds.
 

@@ -150,7 +150,7 @@ local function triple(reverse)
   g:input(c, { x = -1, y = 0, boost = true })
   g:step(0.05)
   assert(
-    b.cargo == 15 and b.hitSeq == 1 and b.stun == 1 and math.abs(b.x) < 1e-6,
+    b.cargo == 10 and b.hitSeq == 1 and b.stun == 1 and math.abs(b.x) < 1e-6,
     'opposite simultaneous hits resolve once with canceling impulses'
   )
 end

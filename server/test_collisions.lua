@@ -28,10 +28,19 @@ assert(
   'ordinary moving impact never drops cargo'
 )
 assert(a.stun > 0 and b.stun > 0, 'ordinary both stun')
-local g, a, b = setup()
-g:input(a, { x = 1, y = 0, boost = true })
-g:step(0.05)
-assert(b.cargo == 15, 'boost drops twenty-five percent capped at five')
+for _, example in ipairs({ { 0, 0 }, { 1, 1 }, { 7, 4 }, { 20, 10 } }) do
+  local g, a, b = setup()
+  local cargo, expectedDrop = example[1], example[2]
+  b.cargo = cargo
+  b.score = 12
+  g:input(a, { x = 1, y = 0, boost = true })
+  g:step(0.05)
+  assert(
+    b.cargo == cargo - expectedDrop and #g.batteries == expectedDrop,
+    'boost drops half, rounded up'
+  )
+  assert(b.score == 12, 'banked batteries cannot be lost on impact')
+end
 local g, a, b = setup()
 b.cargo = 1
 g:input(a, { x = 1, y = 0 })
@@ -41,7 +50,7 @@ local g, a, b = setup()
 g:input(a, { x = 0, y = 0, boost = true })
 g:step(0.05)
 assert(
-  b.cargo == 15 and a.cooldown > 0 and a.stun == 0 and a.boost == 0,
+  b.cargo == 10 and a.cooldown > 0 and a.stun == 0 and a.boost == 0,
   'idle boost attacks and consumes dash into recoil'
 )
 local g, a, b = setup()
@@ -61,7 +70,7 @@ for _, reverse in ipairs({ false, true }) do
   g:input(a, { x = 1, y = 0, boost = true })
   g:input(b, { x = -1, y = 0, boost = true })
   g:step(0.05)
-  assert(a.cargo == 15 and b.cargo == 15, 'head-on impacts simultaneous and join-order independent')
+  assert(a.cargo == 10 and b.cargo == 10, 'head-on impacts simultaneous and join-order independent')
   local g, a, b = setup(reverse)
   a.x = -390
   a.y = -220
@@ -87,7 +96,7 @@ end
 local g, a, b = setup()
 g:input(a, { x = 1, y = 0, boost = true })
 g:step(0.05)
-assert(b.cargo == 15)
+assert(b.cargo == 10)
 for i = 1, 35 do
   touching(g, a, b)
   a.boost = 0.2
@@ -98,7 +107,7 @@ for i = 1, 35 do
   g:step(0.05)
   g.batteries = {}
 end
-assert(b.cargo == 15, 'continuous contact cannot farm cargo after protection expires')
+assert(b.cargo == 10, 'continuous contact cannot farm cargo after protection expires')
 a.x = -250
 b.x = 60
 a.kx = 0
@@ -114,7 +123,7 @@ a.bx = 1
 a.by = 0
 g:input(a, { x = 1, y = 0, boost = true })
 g:step(0.05)
-assert(b.cargo == 11, 'genuine separated fresh boost can hit again')
+assert(b.cargo == 5, 'genuine separated fresh boost can hit again')
 local g, a, b = setup()
 g:input(a, { x = 1, y = 0, boost = true })
 g:step(0.05)
@@ -132,7 +141,7 @@ a.bx = 1
 a.by = 0
 g:input(a, { x = 1, y = 0, boost = true })
 g:step(0.05)
-assert(b.cargo == 15, 'separated return during protection does not lose cargo')
+assert(b.cargo == 10, 'separated return during protection does not lose cargo')
 for i = 1, 35 do
   touching(g, a, b)
   a.boost = 0.2
@@ -143,7 +152,7 @@ for i = 1, 35 do
   g:step(0.05)
   g.batteries = {}
 end
-assert(b.cargo == 15, 'protected recontact consumes episode until another separation')
+assert(b.cargo == 10, 'protected recontact consumes episode until another separation')
 print(
   'PASS collision regressions: normal no-loss, boost amounts, separating/following, safe zones, simultaneous fairness, contact hysteresis and immunity'
 )

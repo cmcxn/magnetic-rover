@@ -1,5 +1,5 @@
 -- Deterministic test-only producer. Uses the production game core, not mock physics.
--- Run from repository root: <skynet>/3rd/lua/lua tests/collision_scenarios.lua <output.json>
+-- Run from repository root with ROVER_MAP_SCALE=1 and ROVER_VEHICLE_SCALE=1.
 package.path = './server/?.lua;' .. package.path
 local G = require('game')
 local json = require('json')
@@ -11,15 +11,17 @@ local function setup(name, positions, cargo)
   local players = {}
   local names = { '蓝圈小车', '珊瑚小车', '薄荷小车' }
   local colors = { '#38bdf8', '#fb7185', '#34d399' }
+  for i = 1, #positions do
+    players[i] = assert(g:join(tostring(i), names[i], colors[i]))
+  end
+  assert(g:start())
   for i, pos in ipairs(positions) do
-    local p = assert(g:join(tostring(i), names[i], colors[i]))
-    players[i] = p
+    local p = players[i]
     p.x = pos[1]
     p.y = pos[2]
     p.angle = pos[3] or 0
     p.cargo = cargo[i] or 0
   end
-  assert(g:start())
   g.batteries = {}
   g.nextrefill = 1e9
   local scenario = {
@@ -76,7 +78,7 @@ local function play(g, ps, scenario, capture, controls, steps)
     for i, p in ipairs(ps) do
       local c = controls[i] or { 0, 0, false }
       if not hit then
-        g:input(p, { x = c[1], y = c[2], boost = c[3] and tick == 1 })
+        g:input(p, { x = c[1], y = c[2], boost = c[3] })
       else
         g:input(p, { x = 0, y = 0, boost = false })
       end
@@ -132,11 +134,11 @@ do
     'frontal boost stun ownership'
   )
   assert(
-    contact.players[1].cargo == 12 and contact.players[2].cargo == 15 and #contact.batteries == 5,
-    'boost drops exactly five carried units'
+    contact.players[1].cargo == 12 and contact.players[2].cargo == 10 and #contact.batteries == 10,
+    'boost drops exactly ten carried units'
   )
   s.check =
-    'Attacker unstunned; target 20 → 15, five real dropped batteries; all 32 units conserved.'
+    'Attacker unstunned; target 20 → 10, ten real dropped batteries; all 32 units conserved.'
 end
 
 do
@@ -147,10 +149,10 @@ do
     'double frontal boost stuns both'
   )
   assert(
-    contact.players[1].cargo == 15 and contact.players[2].cargo == 15 and #contact.batteries == 10,
-    'double boost conserves ten dropped units'
+    contact.players[1].cargo == 10 and contact.players[2].cargo == 10 and #contact.batteries == 20,
+    'double boost conserves twenty dropped units'
   )
-  s.check = 'Both stunned; both 20 → 15; ten real dropped batteries, all 40 units conserved.'
+  s.check = 'Both stunned; both 20 → 10; twenty real dropped batteries, all 40 units conserved.'
 end
 
 do

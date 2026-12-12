@@ -77,7 +77,7 @@ g:step(0.05)
 check(a.stun == 0 and b.stun > 0, 'effective frontal boost attacker avoids stun')
 check(a.boost == 0 and a.kx < 0 and b.kx > 0, 'effective boost recoils and decelerates attacker')
 check(
-  b.cargo == 15 and #g.batteries == 5 and cargo(g) == 40,
+  b.cargo == 10 and #g.batteries == 10 and cargo(g) == 40,
   'boost drops25percent max5 preserving total value'
 )
 solid(g)
@@ -102,7 +102,7 @@ for _, reverse in ipairs({ false, true }) do
   g:input(b, { x = -1, y = 0, boost = true })
   g:step(0.05)
   check(
-    a.stun > 0 and b.stun > 0 and a.cargo == 15 and b.cargo == 15,
+    a.stun > 0 and b.stun > 0 and a.cargo == 10 and b.cargo == 10,
     'double frontal boost is simultaneous and symmetric'
   )
   solid(g)
@@ -301,7 +301,7 @@ a.by = 0
 a.last = g.time
 g:step(0.05)
 check(
-  a.stun == 0 and b.cargo == 15,
+  a.stun == 0 and b.cargo == 10,
   'last partial boost tick classifies actual pre-expiry contact as boosted'
 )
 local g, a, b = setup()

@@ -1,4 +1,4 @@
--- Dropped units remain individual authoritative batteries, never visual-only loot.
+-- Dropped and displaced batteries share the same authoritative physics.
 local config = require('game_config')
 local B = {}
 local radius = config.droppedBatteryRadius
@@ -79,9 +79,29 @@ function B.place(g, b)
   end
   error('no free battery location in arena')
 end
+function B.push(g, b, contact, dx, dy)
+  local distance = math.sqrt(dx * dx + dy * dy)
+  local offsetX, offsetY = b.x - contact.x, b.y - contact.y
+  if distance < 1e-6 or offsetX * dx + offsetY * dy < -1e-6 then
+    return
+  end
+  local ux, uy = dx / distance, dy / distance
+  local nx, ny = -uy, ux
+  if offsetX * nx + offsetY * ny < 0 then
+    nx, ny = -nx, -ny
+  end
+  b.x = b.x + nx * radius
+  b.y = b.y + ny * radius
+  b.vx = nx * 180 + ux * 36
+  b.vy = ny * 180 + uy * 36
+  b.z = 2
+  b.vz = 90
+  b.bounced = false
+  B.place(g, b)
+end
 function B.advance(g, dt)
   for _, b in ipairs(g.batteries) do
-    if b.source == 'drop' then
+    if b.source == 'drop' or b.vx ~= nil then
       local remaining = dt
       while remaining > 1e-8 do
         local step = math.min(0.025, remaining)
@@ -108,6 +128,9 @@ function B.advance(g, dt)
           b.vx = b.vx * 0.3
           b.vy = b.vy * 0.3
         end
+      end
+      if b.source ~= 'drop' and b.z == 0 and b.vz == 0 and b.vx ^ 2 + b.vy ^ 2 < 4 then
+        b.z, b.vx, b.vy, b.vz, b.bounced = nil, nil, nil, nil, nil
       end
     end
   end

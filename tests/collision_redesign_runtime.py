@@ -140,14 +140,13 @@ async def collision(name,boost_a=False,boost_b=False):
         if boost_a:check(name+' victim has genuinely collected cargo',pb['cargo']>=6)
         if boost_b:check(name+' both have genuinely collected cargo',pa['cargo']>=6)
         start=len(a.frames);hit_a,hit_b=pa['hitSeq'],pb['hitSeq']
-        deadline=time.monotonic()+5;first=True;contact=None
+        deadline=time.monotonic()+5;boost_held=False;contact=None
         while time.monotonic()<deadline:
             pa1,pb1=a.p(),b.p();dx,dy=pb1['x']-pa1['x'],pb1['y']-pa1['y'];d=math.hypot(dx,dy)
             # Start boosts only after driving within one dash's available reach.
-            boost_now=first and d<235
-            await a.input(dx/d,dy/d,boost_a and boost_now)
-            await b.input(-dx/d if boost_b else 0,-dy/d if boost_b else 0,boost_b and boost_now)
-            if boost_now:first=False
+            boost_held=boost_held or d<235
+            await a.input(dx/d,dy/d,boost_a and boost_held)
+            await b.input(-dx/d if boost_b else 0,-dy/d if boost_b else 0,boost_b and boost_held)
             await asyncio.sleep(.05)
             if a.p()['hitSeq']>hit_a or b.p()['hitSeq']>hit_b:
                 contact=a.state;break
@@ -161,11 +160,11 @@ async def collision(name,boost_a=False,boost_b=False):
         elif not boost_b:
             check(name+' boosted attacker remains unstunned',qa['stun']==0 and qb['stun']>0)
             lost=pb['cargo']-qb['cargo'];drops=[x for x in contact['batteries'] if x.get('source')=='drop']
-            check(name+' target cargo becomes exact ground drop count',lost==min(5,math.ceil(pb['cargo']*.25)) and len(drops)==lost,{'lost':lost,'drops':len(drops)})
+            check(name+' target cargo becomes exact ground drop count',lost==min(10,math.ceil(pb['cargo']/2)) and len(drops)==lost,{'lost':lost,'drops':len(drops)})
         else:
             check(name+' both boosted participants stun',qa['stun']>0 and qb['stun']>0)
             lost=pa['cargo']+pb['cargo']-qa['cargo']-qb['cargo'];drops=[x for x in contact['batteries'] if x.get('source')=='drop']
-            check(name+' double boost conserves both cargo losses',lost==min(5,math.ceil(pa['cargo']*.25))+min(5,math.ceil(pb['cargo']*.25)) and len(drops)==lost,{'lost':lost,'drops':len(drops)})
+            check(name+' double boost conserves both cargo losses',lost==min(10,math.ceil(pa['cargo']/2))+min(10,math.ceil(pb['cargo']/2)) and len(drops)==lost,{'lost':lost,'drops':len(drops)})
         # A stunned driver's forged fields cannot replace server-owned outcomes.
         before_seq=qb['hitSeq'];await b.input(1,0,True,cargo=999,score=999,stun=0,collisionRadius=0)
         await asyncio.sleep(.2)

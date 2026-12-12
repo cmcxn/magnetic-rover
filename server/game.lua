@@ -622,15 +622,18 @@ function G:step(dt, elapsed, remaining)
             and frontB
           local safe = self:station(a) or self:station(b)
           if closing > 1e-7 then
-            local function damage(p, amount)
-              return not safe and p.protect <= 0 and not hitThisTick[p] and amount or 0
+            local function damage(p)
+              if not safe and p.protect <= 0 and not hitThisTick[p] then
+                return math.min(10, math.ceil(p.cargo / 2))
+              end
+              return 0
             end
             if boostA or boostB then
               local push = math.min(560, math.max(340, closing * 0.8))
               hit(
                 a,
                 boostA and not boostB and 0 or config.collision.boostStun,
-                boostB and damage(a, math.min(5, math.ceil(a.cargo * 0.25))) or 0,
+                boostB and damage(a) or 0,
                 -nx,
                 -ny,
                 boostB and push or 90
@@ -638,7 +641,7 @@ function G:step(dt, elapsed, remaining)
               hit(
                 b,
                 boostB and not boostA and 0 or config.collision.boostStun,
-                boostA and damage(b, math.min(5, math.ceil(b.cargo * 0.25))) or 0,
+                boostA and damage(b) or 0,
                 nx,
                 ny,
                 boostA and push or 90
@@ -770,10 +773,10 @@ function G:step(dt, elapsed, remaining)
           if battery.unlock <= self.time and (battery.z or 0) <= 1 then
             local enter, leave = circleInterval(start, finish, battery, pickupRadius(battery))
             if enter then
-              add(enter, { battery = battery })
+              add(enter, { battery = battery, path = path })
               for _, t in ipairs(exits) do
                 if t >= enter and t <= leave then
-                  add(t, { battery = battery })
+                  add(t, { battery = battery, path = path })
                 end
               end
             end
@@ -803,17 +806,29 @@ function G:step(dt, elapsed, remaining)
       end)
       local collected = {}
       for _, event in ipairs(events) do
+        local battery = event.battery
         if event.deposit then
           p.score = p.score + p.cargo
           p.cargo = 0
         elseif
-          p.cargo < 20
-          and not collected[event.battery]
+          not collected[battery]
+          and (battery.z or 0) <= 1
           and not self:station(event.position)
         then
-          collected[event.battery] = true
-          p.cargo = p.cargo + 1
-          p.pickupSeq = p.pickupSeq + 1
+          if p.cargo < 20 then
+            collected[battery] = true
+            p.cargo = p.cargo + 1
+            p.pickupSeq = p.pickupSeq + 1
+          elseif event.path then
+            local start, finish = event.path.a, event.path.b
+            batteryMotion.push(
+              self,
+              battery,
+              event.position,
+              finish.x - start.x,
+              finish.y - start.y
+            )
+          end
         end
       end
       for i = #self.batteries, 1, -1 do

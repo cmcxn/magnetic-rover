@@ -48,10 +48,10 @@ q.y = 0
 q.cargo = 20
 g:input(p, { x = 1, y = 0, boost = true })
 g:step(0.05)
-assert(q.cargo == 15, 'boost drops five')
+assert(q.cargo == 10, 'boost drops ten')
 local n = #g.batteries
 g:step(0.05)
-assert(q.cargo == 15 and #g.batteries == n, 'victim protection and drop lock')
+assert(q.cargo == 10 and #g.batteries == n, 'victim protection and drop lock')
 g:disconnect('two')
 local id = q.id
 g:step(0.05)

@@ -63,7 +63,7 @@ rooms and scores are memory-only; a process restart clears them.
   more impulse to the target with smaller attacker recoil.
 - An effective boosted attack requires forward dot >= 0.65, >=30 units/s of
   attacking movement toward the target, and >=40 units/s relative closing.
-  Target loses `min(5,ceil(cargo*.25))`, stuns for 1 s and receives directional
+  Target loses `min(10,ceil(cargo*.5))`, stuns for 1 s and receives directional
   impulse; attacker cancels dash, recoils, and does not stun. Two simultaneous
   frontal boosts stun/drop both. Side/rear/grazing boosts use ordinary rules.
 - Recycle-station contact protects both participants from cargo loss, not from
@@ -82,8 +82,10 @@ rooms and scores are memory-only; a process restart clears them.
   and a 0.65 s global pickup lock. Drops avoid car bodies, stations and the wall;
   expired protection or a failed placement cannot silently destroy value.
   Pickup waits for landing. Natural refill never deletes collision drops.
-- Cargo cap is20. Full cargo, station zones, airborne/locked drops prevent
-  collection. A contested battery is awarded once in server player order.
+- Cargo cap is 20. A moving full car pushes a collectable battery aside and
+  makes it hop. It keeps its ID and supply category and can be collected after
+  landing. Station zones, airborne and locked batteries prevent collection.
+  A contested battery is awarded once in server player order.
 
 Historical implementation notes below are retained for background only.
 

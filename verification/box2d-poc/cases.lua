@@ -166,9 +166,9 @@ local function business(n)
     end
     if b.hitSeq > 0 and not damage then
       damage = t
-      assert(b.cargo == 9 and #g.batteries == 3 and b.pickupSeq == 0)
+      assert(b.cargo == 6 and #g.batteries == 6 and b.pickupSeq == 0)
       local snapshot = g:snapshot()
-      assert(snapshot.players[2].cargo == 9 and snapshot.players[2].hitSeq == 1)
+      assert(snapshot.players[2].cargo == 6 and snapshot.players[2].hitSeq == 1)
     end
     if t % 2 == 0 then
       rooms.now = t * 0.05
@@ -178,7 +178,7 @@ local function business(n)
         assert(#out == 1 and type(out[1].encoded) == 'string')
         local m = json.decode(out[1].encoded)
         assert(m.type == 'state_full' or m.type == 'state_delta')
-        assert(m.players[2].hitSeq == 1 and m.players[2].cargo == 9)
+        assert(m.players[2].hitSeq == 1 and m.players[2].cargo == 6)
         wire = t
       end
     end
@@ -246,7 +246,7 @@ local function dashPair(n)
     g:step(0.05)
     assert(a.x < b.x)
   end
-  assert(a.hitSeq == 1 and b.hitSeq == 1 and a.cargo == 9 and b.cargo == 9)
+  assert(a.hitSeq == 1 and b.hitSeq == 1 and a.cargo == 6 and b.cargo == 6)
   print('game double boost', n, a.hitSeq, b.hitSeq, a.cargo, b.cargo)
   -- Stress probe beyond the default maximum dash speed.
   for _, wall in ipairs({ false, true }) do
