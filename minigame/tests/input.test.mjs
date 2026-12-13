@@ -79,6 +79,7 @@ function harness({ launchQuery, connectOnStart = true, savedToken = "" } = {}) {
   ])
     wx["on" + event] = (f) => (events[event] = f);
   class Panel {
+    invalidate() {}
     constructor(model, actions) {
       panel = this;
       this.model = model;
@@ -154,9 +155,10 @@ function harness({ launchQuery, connectOnStart = true, savedToken = "" } = {}) {
       Core: { Events: { POST_RENDER: "post" } },
       Game: class {
         constructor() {
+          this.isBooted = true;
           this.events = { on: (_e, f) => (post = f) };
-          this.renderer = { type: 1 };
-          this.scale = { resize() {} };
+          this.renderer = { type: 1, resize() {} };
+          this.scale = { width: 844, height: 390, resize(w, h) { this.width = w; this.height = h; } };
         }
       },
     },
@@ -287,11 +289,12 @@ test("canceling a boost finger discards dash but does not cancel driving finger"
   assert.equal(h.sent.filter((m) => m.type === "input").at(-1).x, 1);
   assert.equal(h.sent.filter((m) => m.type === "input").at(-1).boost, false);
 });
-test("hide and spectator role cannot keep issuing movement", () => {
+test("driver parks on hide, spectator never sends controls on hide or fold", () => {
   const h = harness();
   h.touch("TouchStart", 1, 120);
   h.touch("TouchMove", 1, 158);
   h.events.Hide();
+  assert.deepEqual(h.sent.at(-1), { type: "input", x: 0, y: 0, boost: false });
   h.tick();
   assert.equal(h.context.GameGlobal.roverSpike.controls.owner, null);
   h.events.Show();
@@ -311,8 +314,60 @@ test("hide and spectator role cannot keep issuing movement", () => {
     batteries: [],
   });
   h.touch("TouchStart", 1, 120);
+  h.sent.length = 0;
+  h.context.wx.getWindowInfo = () => ({ windowWidth: 1080, windowHeight: 760 });
+  h.events.WindowResize();
+  h.events.TouchCancel({ changedTouches: [] });
+  h.events.Hide();
+  h.events.Show();
   h.tick();
+  assert.equal(h.sent.filter(m => m.type === "input").length, 0);
   assert.equal(h.context.GameGlobal.roverSpike.controls.owner, null);
+});
+test("no late drive commands between leaving and the directory welcome; rejoining restores controls", () => {
+  const h = harness();
+  h.touch("TouchStart", 1, 120);
+  h.touch("TouchMove", 1, 158);
+  h.tick();
+  assert.equal(h.sent.filter(m => m.type === "input").at(-1).x, 1);
+  h.actions.leave();
+  const afterLeave = h.sent.length;
+  h.tick();
+  h.events.Hide();
+  h.events.Show();
+  h.events.KeyDown({ code: "KeyD" });
+  assert.ok(!h.sent.slice(afterLeave).some(m => m.type === "input"));
+  h.deliver({ type: "welcome", id: "", roomId: null, role: "directory", token: "test" });
+  h.deliver({ type: "welcome", id: "me", roomId: "2", role: "player", token: "test" });
+  const state = { type: "state", phase: "playing", roomId: "2", players: [], stations: [], batteries: [] };
+  h.deliver(state);
+  h.tick();
+  assert.ok(!h.sent.slice(afterLeave).some(m => m.type === "input"));
+  h.deliver({ ...state, players: [{ id: "me", connected: true }] });
+  h.events.KeyDown({ code: "KeyD" });
+  assert.equal(h.sent.at(-1).x, 1);
+});
+test("a driving player parks on a fold and can drive again after the resize", () => {
+  const h = harness();
+  h.events.KeyDown({ code: "KeyD" });
+  assert.equal(h.sent.at(-1).x, 1);
+  h.context.wx.getWindowInfo = () => ({ windowWidth: 1080, windowHeight: 760 });
+  h.events.WindowResize();
+  assert.deepEqual(h.sent.at(-1), { type: "input", x: 0, y: 0, boost: false });
+  h.events.KeyDown({ code: "KeyA" });
+  assert.equal(h.sent.at(-1).x, -1);
+});
+test("room permission notice is localized and expires without hiding a later notice", () => {
+  const h = harness();
+  const denied = { type: "error", message: "Only room players can perform this action" };
+  h.deliver(denied);
+  assert.equal(h.model.notice, "只有本房间的参赛车手才能操作");
+  for (let i = 0; i < 60; i++) h.tick();
+  assert.equal(h.model.notice, "");
+  h.deliver(denied);
+  h.deliver({ type: "error", message: "请稍后重试" });
+  for (let i = 0; i < 60; i++) h.tick();
+  assert.equal(h.model.notice, "请稍后重试");
 });
 test("held boost persists and its own release stops without canceling joystick", () => {
   const h = harness();

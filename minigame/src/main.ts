@@ -50,6 +50,7 @@ let color = COLORS.includes(wx.getStorageSync("rover.color"))
   ? wx.getStorageSync("rover.color")
   : COLORS[0];
 let spectator = false;
+let leavingRoom = false;
 let networkTimedOut = false;
 let socket: any,
   connected = false,
@@ -75,7 +76,14 @@ let boost = false,
   uiKey = "",
   notice = "";
 let reviewNotice = { text: "", expiresAt: 0 };
+let noticeExpiresAt = Infinity;
 function showNotice(message: string) {
+  noticeExpiresAt = Infinity;
+  if (message === "Only room players can perform this action") {
+    notice = "只有本房间的参赛车手才能操作";
+    noticeExpiresAt = Date.now() + 3000;
+    return;
+  }
   if (message === "用户名称不合规，请修改后重试" || message.startsWith("审核暂时不可用")) {
     notice = "";
     reviewNotice = { text: message, expiresAt: Date.now() + 5000 };
@@ -200,20 +208,27 @@ const world = new (class extends World {
 })();
 
 let lastBotRequest = -Infinity;
+const playerActions = new Set(["ready", "start", "again", "add_bot", "remove_bot", "set_color"]);
 function send(message: object) {
-  if (
-    ["add_bot", "remove_bot"].includes(
-      (message as { type?: string }).type ?? "",
-    )
-  ) {
+  if (!connected) return;
+  const type = (message as { type: string }).type;
+  if (playerActions.has(type) && (!roomId || !self || leavingRoom)) return;
+  if (type === "add_bot" || type === "remove_bot") {
     if (Date.now() - lastBotRequest < 1000) return;
     lastBotRequest = Date.now();
   }
-  if (connected)
-    socket.send({
-      data: JSON.stringify(message),
-      fail: (e: any) => console.warn("[rover] send", e.errMsg),
-    });
+  const current = socket;
+  current.send({
+    data: JSON.stringify(message),
+    fail: (e: any) => {
+      if (type === "leave_room" && socket === current) leavingRoom = false;
+      console.warn("[rover] send", e.errMsg);
+    },
+  });
+}
+function drivingPlayer() {
+  if (!connected || !roomId || !self || leavingRoom || state?.phase !== "playing") return;
+  return state.players.find(p => p.id === self && p.connected !== false);
 }
 function resetInput() {
   pcKeys.clear();
@@ -224,7 +239,10 @@ function resetInput() {
   boost = false;
   boostOwner = null;
   world.resetMotion();
-  if (connected && state?.phase === "playing")
+}
+function stopDriving() {
+  resetInput();
+  if (drivingPlayer())
     send(world.inputCommand({ x: 0, y: 0, boost: false }));
 }
 let connectionAttempt = 0;
@@ -240,6 +258,7 @@ function disconnect() {
   joinRetryTimer = undefined;
   resetInput();
   connected = false;
+  leavingRoom = false;
   const previous = socket;
   socket = undefined;
   previous?.close({});
@@ -358,8 +377,10 @@ function attachSocket(current: any, endpoint: string) {
       decoder.reset(typeof data.roomId === "string" ? data.roomId : undefined);
       rememberProfile(data);
       wx.setStorageSync(tokenKey, data.token);
-      self = data.id;
+      self = data.role === "player" ? data.id : "";
       roomId = data.roomId;
+      leavingRoom = false;
+      if (noticeExpiresAt !== Infinity) notice = "";
       spectator = data.role === "spectator";
       entryGuide.enter(data.role === "player" ? roomId : null, Date.now());
       world.spectating = spectator;
@@ -546,7 +567,7 @@ panel = new CartoonPanel(
     self,
     roomId,
     spectator,
-    notice,
+    notice: Date.now() < noticeExpiresAt ? notice : "",
     reviewNotice: Date.now() < reviewNotice.expiresAt ? reviewNotice.text : "",
     rtt,
     networkTimedOut,
@@ -589,20 +610,15 @@ panel = new CartoonPanel(
       if (state?.phase === "finished") send({ type: "again" });
     },
     leave: () => {
+      if (!connected || !roomId || leavingRoom) return;
+      leavingRoom = true;
       resultHold.dismiss();
       resetInput();
       send({ type: "leave_room" });
     },
     boost: () => {
-      if (
-        !spectator &&
-        state?.phase === "playing" &&
-        skillView(
-          world.predictedPlayer?.() ?? state.players.find((p) => p.id === self),
-          0,
-          state,
-        ).ready
-      ) {
+      const driver = drivingPlayer();
+      if (driver && state && skillView(world.predictedPlayer?.() ?? driver, 0, state).ready) {
         boost = true;
         flushControls();
       }
@@ -646,14 +662,17 @@ function controlState() {
   );
 }
 function flushControls() {
-  if (!active || !connected || spectator || state?.phase !== "playing") return;
-  const stunned = (state.players.find((p) => p.id === self)?.stun ?? 0) > 0;
+  if (!active) return;
+  const driver = drivingPlayer();
+  if (!driver) return;
+  const stunned = driver.stun > 0;
   send(
     world.inputCommand({
       ...(stunned ? { x: 0, y: 0 } : controlState()),
       boost: !stunned && (boost || pcKeys.has("Space")),
     }),
   );
+  return driver;
 }
 const keyCode = (e: any) =>
   e.code ||
@@ -665,7 +684,7 @@ const keyCode = (e: any) =>
   )[String(e.key).toLowerCase()] ||
   e.key;
 wx.onKeyDown?.((e: any) => {
-  if (!active || spectator || state?.phase !== "playing") return;
+  if (!active || !drivingPlayer()) return;
   const code = keyCode(e);
   if (
     ![
@@ -691,26 +710,10 @@ wx.onKeyUp?.((e: any) => {
 });
 function networkTick() {
   const now = Date.now();
-  if (
-    connected &&
-    active &&
-    !spectator &&
-    state?.phase === "playing" &&
-    now - lastInput >= 50
-  ) {
+  if (active && now - lastInput >= 50) {
     lastInput = now;
-    const stunned = (state.players.find((p) => p.id === self)?.stun ?? 0) > 0;
-    send(
-      world.inputCommand({
-        ...normalize(
-          stunned ? 0 : controlState().x,
-          stunned ? 0 : controlState().y,
-        ),
-        boost: (boost || pcKeys.has("Space")) && !stunned,
-      }),
-    );
-    if (state.players.find((p) => p.id === self)?.energy === undefined)
-      boost = false;
+    const driver = flushControls();
+    if (driver && driver.energy === undefined) boost = false;
   }
   if (
     connected &&
@@ -742,7 +745,7 @@ wx.onTouchStart((event: any) => {
       if (boost && boostOwner === null) boostOwner = t.identifier;
       continue;
     }
-    if (active && !spectator && state?.phase === "playing") {
+    if (active && drivingPlayer()) {
       fieldTouches.add(t.identifier);
       if (fieldTouches.size === 1) joystick.start(t.identifier, x, y);
     }
@@ -759,34 +762,26 @@ wx.onTouchEnd((event: any) => {
       boostOwner = null;
     }
     fieldTouches.delete(t.identifier);
-    if (joystick.end(t.identifier)) {
-      if (connected && !spectator && state?.phase === "playing")
-        flushControls();
-    }
+    if (joystick.end(t.identifier)) flushControls();
   }
 });
 wx.onTouchCancel((event: any) => {
   if (!event?.changedTouches?.length) {
-    resetInput();
+    stopDriving();
     return;
   }
   boost = false;
   boostOwner = null;
   for (const t of event.changedTouches) {
     fieldTouches.delete(t.identifier);
-    if (
-      joystick.end(t.identifier) &&
-      connected &&
-      !spectator &&
-      state?.phase === "playing"
-    )
+    if (joystick.end(t.identifier) && drivingPlayer())
       send(world.inputCommand({ x: 0, y: 0, boost: false }));
   }
 });
 let viewportChecks: ReturnType<typeof setTimeout>[] = [];
 wx.onHide(() => {
   viewportChecks.forEach(clearTimeout);
-  resetInput();
+  stopDriving();
   active = false;
   recycleEffects?.reset();
   sounds.setActive(false);
@@ -851,7 +846,7 @@ function syncViewport() {
     next[key as keyof typeof next] !== viewport[key as keyof typeof next]);
   viewport = next;
   if (game.scale.width !== next.width || game.scale.height !== next.height) {
-    resetInput();
+    stopDriving();
     game.scale.resize(next.width, next.height);
   }
   if (canvas.width !== Math.round(next.width * canvasRatio) ||
