@@ -1,10 +1,17 @@
 package.path = './?.lua;' .. package.path
 local G = require('game')
-local c = require('game_config')
-local g = G.new()
-local p = g:join(1, 'One', '#38bdf8')
-g:join(2, 'Two', '#fb7185')
-g:start()
+local function boostFixture()
+  local game = G.new()
+  local driver = game:join(1, 'One', '#38bdf8')
+  local other = game:join(2, 'Two', '#fb7185')
+  game:start()
+  -- Give the driver a clear lane so random spawns cannot stun it during a charge check.
+  driver.x, driver.y, driver.angle = 0, 0, 0
+  other.x, other.y = -200, 0
+  game.batteries = {}
+  return game, driver
+end
+local g, p = boostFixture()
 g:input(p, { x = 1, y = 0, boost = true })
 g:step(0.08)
 assert(p.energy > 0 and p.energy < 1)
@@ -16,11 +23,7 @@ assert(p.energy > retained, 'release recharges remaining energy')
 g:input(p, { x = 1, y = 0, boost = true })
 assert(p.boost > 0, 'partial charge can be reused')
 print('hold, release, recharge and partial reuse passed')
-local h = G.new()
-local a = h:join(1, 'One', '#38bdf8')
-h:join(2, 'Two', '#fb7185')
-h:start()
-h.batteries = {}
+local h, a = boostFixture()
 for i = 1, 30 do
   h:input(a, { x = 0, y = 0, boost = true })
   h:step(0.05)
