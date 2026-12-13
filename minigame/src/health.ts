@@ -207,6 +207,7 @@ export function startWeChatWarmup(wx: any, override: string) {
       warmup.join(action);
     },
     get endpoint() { return endpoint; },
+    get restoringServer() { return restoring; },
     get cloudBaseAvailable() { return cloudBaseAvailable; },
     get showServerSwitch() { return !override && wechatAvailable === true && cloudBaseAvailable; },
     get waiting() { return restoring || warmup.waiting; },

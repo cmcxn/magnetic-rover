@@ -8,7 +8,7 @@ import { landscapeViewport } from "./viewport";
 import Phaser from "phaser";
 import { WeChatSounds } from "./audio";
 import { RecycleEffects } from "./recycle-effects";
-import { CartoonPanel } from "./panel";
+import { CartoonPanel, type EntryMode } from "./panel";
 import { resultShareMessage } from "./result-share";
 import { ResultHold } from "./result-hold";
 import { centeredSharePreview } from "./share-preview";
@@ -62,6 +62,7 @@ let rooms: RoomSummary[] = [],
 const resultHold = new ResultHold();
 const displayState = () => resultHold.view(state, Date.now());
 let openingPage: "home" | "guide" | null = "home";
+let pendingEntry: EntryMode | undefined;
 let panel: CartoonPanel,
   active = true,
   lastSnapshot = 0,
@@ -77,9 +78,10 @@ let boost = false,
   notice = "";
 let reviewNotice = { text: "", expiresAt: 0 };
 let noticeExpiresAt = Infinity;
+const roomPermissionError = "Only room players can perform this action";
 function showNotice(message: string) {
   noticeExpiresAt = Infinity;
-  if (message === "Only room players can perform this action") {
+  if (message === roomPermissionError) {
     notice = "只有本房间的参赛车手才能操作";
     noticeExpiresAt = Date.now() + 3000;
     return;
@@ -129,6 +131,7 @@ function receiveRoomInvite(query?: Record<string, string>) {
   if (!query || !/^\d{6,}$/.test(query.roverRoom ?? "")) return;
   const server = query.roverServer;
   if (server !== "wechat" && server !== "cloudbase") return;
+  pendingEntry = undefined;
   openingPage = null;
   roomInvite = { roomId: query.roverRoom, server };
   joinInvitedRoom();
@@ -221,13 +224,17 @@ function send(message: object) {
   current.send({
     data: JSON.stringify(message),
     fail: (e: any) => {
-      if (type === "leave_room" && socket === current) leavingRoom = false;
+      if (pendingEntry && type === pendingEntry && socket === current) connectionLost();
+      if (type === "leave_room" && socket === current && leavingRoom) {
+        leavingRoom = false;
+        rememberRoom();
+      }
       console.warn("[rover] send", e.errMsg);
     },
   });
 }
 function drivingPlayer() {
-  if (!connected || !roomId || !self || leavingRoom || state?.phase !== "playing") return;
+  if (!connected || !roomId || !self || leavingRoom || seatCheck !== undefined || state?.phase !== "playing") return;
   return state.players.find(p => p.id === self && p.connected !== false);
 }
 function resetInput() {
@@ -250,10 +257,90 @@ let joinTimeout: ReturnType<typeof setTimeout> | undefined;
 let joinRetryTimer: ReturnType<typeof setTimeout> | undefined;
 const joinRetryDelays = [500, 1000, 2000];
 const duplicateConnection = "Guest already connected; close the other tab first";
+type LastRoom = { roomId: string; endpoint: string; seenAt: number };
+const lastRoomKey = "rover.lastRoom";
+const reconnectDelays = [250, 750, 1500, 3000, 5000, 8000];
+let lastRoom: LastRoom | undefined;
+let seatCheck: ReturnType<typeof setTimeout> | undefined;
+let coldRoom: LastRoom | undefined = wx.getStorageSync(lastRoomKey) || undefined;
+let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+let reconnectAttempts = 0;
+let online = true;
+
+function clearSeatCheck() {
+  clearTimeout(seatCheck);
+  seatCheck = undefined;
+}
+function rememberRoom() {
+  if (!roomId || leavingRoom) return;
+  const now = Date.now();
+  if (lastRoom?.roomId === roomId && now - lastRoom.seenAt < 15000) return;
+  lastRoom = { roomId, endpoint: socketEndpoint(), seenAt: now };
+  wx.setStorageSync(lastRoomKey, lastRoom);
+}
+function clearReconnectTimer() {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = undefined;
+}
+function forgetRoom() {
+  clearReconnectTimer();
+  reconnectAttempts = 0;
+  coldRoom = lastRoom = undefined;
+  wx.removeStorageSync?.(lastRoomKey);
+}
+function scheduleReconnect() {
+  if (!lastRoom || !active || !online || connected || joinTimeout !== undefined || reconnectTimer !== undefined) return;
+  const delay = reconnectDelays[reconnectAttempts];
+  if (delay === undefined || lastRoom.endpoint !== socketEndpoint()) {
+    forgetRoom();
+    status = "连接已关闭，点击连接重试";
+    showNotice("未能恢复原房间，请重新连接。");
+    return;
+  }
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = undefined;
+    reconnectAttempts++;
+    connect();
+  }, delay);
+}
+function connectionLost() {
+  pendingEntry = undefined;
+  disconnect();
+  if (lastRoom) {
+    status = "连接中断，正在恢复原房间";
+    scheduleReconnect();
+  } else {
+    status = "连接已关闭，点击连接重试";
+    warmup.reconcile();
+  }
+}
+
+function enterFromHome(mode: EntryMode) {
+  if (openingPage !== "home" || pendingEntry || lastRoom || socket) return;
+  coldRoom = undefined;
+  openingPage = null;
+  pendingEntry = mode;
+  notice = "";
+  warmup.join(() => {
+    if (pendingEntry === mode) connect();
+  });
+}
+
+function returnHome() {
+  if (pendingEntry && connected) send({ type: "leave_room" });
+  pendingEntry = undefined;
+  forgetRoom();
+  disconnect();
+  openingPage = "home";
+  notice = "";
+  warmup.reconcile();
+}
 
 function disconnect() {
   connectionAttempt++;
+  clearSeatCheck();
   clearTimeout(joinTimeout);
+  joinTimeout = undefined;
   clearTimeout(joinRetryTimer);
   joinRetryTimer = undefined;
   resetInput();
@@ -270,6 +357,8 @@ function disconnect() {
   rooms = [];
   ping = null;
   rtt = null;
+  lastSnapshot = 0;
+  networkTimedOut = false;
 }
 function connect() {
   if (reviewingName) return;
@@ -281,8 +370,8 @@ function connect() {
   const endpoint = socketEndpoint();
   function failed(error: { errMsg?: string; message?: string }) {
     if (attempt !== connectionAttempt) return;
-    disconnect();
-    status = "游戏服务连接失败，请稍后重试。";
+    connectionLost();
+    if (!lastRoom) status = "游戏服务连接失败，请稍后重试。";
     uiKey = "";
     console.warn("[rover] connect", error.errMsg || error.message);
   }
@@ -315,6 +404,8 @@ function attachSocket(current: any, endpoint: string) {
 
   function loginFailed() {
     if (socket !== current) return;
+    if (lastRoom) { connectionLost(); return; }
+    pendingEntry = undefined;
     disconnect();
     showNotice("审核暂时不可用，请稍后重试");
     uiKey = "";
@@ -338,6 +429,7 @@ function attachSocket(current: any, endpoint: string) {
     } catch {
       return;
     }
+    const fullSnapshot = data.type === "state_full" || data.type === "state";
     let recovery = false;
     if (["state_full", "state_delta", "state_heartbeat"].includes(data.type)) {
       if (!welcomed || negotiated !== 2) return;
@@ -368,8 +460,12 @@ function attachSocket(current: any, endpoint: string) {
     } else if (data.type === "profile") {
       rememberProfile(data);
     } else if (data.type === "welcome") {
+      clearSeatCheck();
+      const initialWelcome = !welcomed;
+      const recovering = !welcomed && lastRoom;
       negotiated = data.protocolVersion ?? 1;
       clearTimeout(joinTimeout);
+      joinTimeout = undefined;
       clearTimeout(joinRetryTimer);
       joinRetryTimer = undefined;
       welcomed = true;
@@ -380,7 +476,12 @@ function attachSocket(current: any, endpoint: string) {
       self = data.role === "player" ? data.id : "";
       roomId = data.roomId;
       leavingRoom = false;
+      clearReconnectTimer();
+      if (roomId) rememberRoom();
+      else forgetRoom();
+      lastSnapshot = Date.now();
       if (noticeExpiresAt !== Infinity) notice = "";
+      if (recovering && !roomId) showNotice("原房间座位已释放，已返回大厅。");
       spectator = data.role === "spectator";
       entryGuide.enter(data.role === "player" ? roomId : null, Date.now());
       world.spectating = spectator;
@@ -393,12 +494,28 @@ function attachSocket(current: any, endpoint: string) {
       status = roomId ? "已进入房间" : "已连接 · 房间大厅";
       uiKey = "";
       console.info("[rover] admitted", { roomId, role: data.role });
-      joinInvitedRoom();
+      if (initialWelcome && !roomId && pendingEntry && !roomInvite) {
+        joinTimeout = setTimeout(() => {
+          if (socket === current && pendingEntry) {
+            connectionLost();
+            showNotice("进入房间超时，请重试");
+          }
+        }, 10000);
+        send({ type: pendingEntry });
+      } else {
+        pendingEntry = undefined;
+        joinInvitedRoom();
+      }
     } else if (data.type === "rooms") {
       rooms = data.rooms || [];
+      // The server assigns increasing numeric IDs, padded to at least six digits.
+      rooms.sort((a, b) => Number(b.roomId) - Number(a.roomId));
       uiKey = "";
     } else if (data.type === "state") {
       if (!welcomed || (data.roomId && data.roomId !== roomId)) return;
+      reconnectAttempts = 0;
+      if (seatCheck !== undefined && fullSnapshot &&
+          data.players.some((p: State["players"][number]) => p.id === self && p.connected !== false)) clearSeatCheck();
       if (state?.phase !== data.phase) resetInput();
       if (recovery) {
         world.resetStateBaseline(data);
@@ -416,12 +533,21 @@ function attachSocket(current: any, endpoint: string) {
       world.state = data;
       world.self = self;
       lastSnapshot = Date.now();
+      rememberRoom();
     } else if (data.type === "pong" && ping && data.id === ping.id) {
       networkTimedOut = false;
       rtt = Date.now() - ping.at;
       ping = null;
     } else if (data.type === "error") {
       if (data.code === "ready_warning") return;
+      if (data.message === roomPermissionError && drivingPlayer()) {
+        // A delayed rejection can outlive the old room. Check the authoritative roster first.
+        resetInput();
+        seatCheck = setTimeout(() => {
+          if (socket === current && !leavingRoom) connectionLost();
+        }, 2000);
+        if (negotiated === 2) send({ type: "request_full" });
+      }
       if (!welcomed && (data.message === duplicateConnection || data.message === "Guest already connected")) {
         if (joinRetryTimer !== undefined) return;
         const delay = joinRetryDelays[retryIndex++];
@@ -432,12 +558,26 @@ function attachSocket(current: any, endpoint: string) {
             if (socket === current && !welcomed) join({ token: savedToken });
           }, delay);
         } else {
+          if (lastRoom) { connectionLost(); return; }
+          pendingEntry = undefined;
           disconnect();
           showNotice("车手仍在线，请关闭另一个游戏窗口，或稍后重试");
         }
         return;
       }
-      if (!welcomed) disconnect();
+      if (pendingEntry) {
+        pendingEntry = undefined;
+        clearTimeout(joinTimeout);
+        joinTimeout = undefined;
+        if (data.message === roomPermissionError || data.message === "Unknown action")
+          data.message = "当前服务器暂未开放快捷入口，可在大厅选择房间";
+        else if (data.message === "Room limit reached (32); join an existing room")
+          data.message = "房间数量已达上限，请稍后重试";
+      }
+      if (!welcomed) {
+        forgetRoom();
+        disconnect();
+      }
       if (typeof data.message === "string") showNotice(data.message);
       uiKey = "";
       console.warn("[rover] server", data.message);
@@ -445,7 +585,8 @@ function attachSocket(current: any, endpoint: string) {
   });
   current.onError((e: any) => {
     if (socket === current) {
-      if (!welcomed) {
+      if (lastRoom || pendingEntry) connectionLost();
+      else if (!welcomed) {
         disconnect();
         status = "游戏服务连接失败，请稍后重试。";
       } else status = "网络错误：" + e.errMsg;
@@ -455,11 +596,8 @@ function attachSocket(current: any, endpoint: string) {
   });
   current.onClose(() => {
     if (socket !== current) return;
-    connected = false;
     socket = undefined;
-    disconnect();
-    warmup.reconcile();
-    status = "连接已关闭，点击连接重试";
+    connectionLost();
     uiKey = "";
   });
 }
@@ -537,7 +675,7 @@ async function reviewProfileName(nextName: string) {
     uiKey = "";
   }
 }
-warmup.canSwitch = () => !connected;
+warmup.canSwitch = () => !connected && !lastRoom && joinTimeout === undefined;
 warmup.onChange = () => {
   disconnect();
   status = "点击连接，进入真实联机大厅";
@@ -549,7 +687,9 @@ panel = new CartoonPanel(
   () => ({
     build: __ROVER_BUILD__,
     openingScreen: openingPage !== null,
+    pendingEntry,
     connected,
+    reconnectingRoom: !connected ? lastRoom?.roomId : undefined,
     selfVisual: world.predictedPlayer?.(),
     keyboardEnabled:
       typeof wx.onKeyDown === "function" &&
@@ -577,16 +717,25 @@ panel = new CartoonPanel(
     age: Date.now() - lastSnapshot,
   }),
   {
-    startGame: () => { openingPage = null; },
+    quickMatch: () => enterFromHome("quick_match"),
+    practiceAI: () => enterFromHome("practice_ai"),
+    openProfile: () => { openingPage = null; },
+    returnHome,
     showOpeningGuide: () => { openingPage = "guide"; },
     connect: () => {
-      if (socket || reviewingName) return;
+      if (socket || reviewingName || lastRoom) return;
+      openingPage = null;
+      coldRoom = undefined;
       notice = "";
       status = "点击连接，进入真实联机大厅";
-      warmup.join(connect);
+      const mode = pendingEntry;
+      warmup.join(() => {
+        if (pendingEntry === mode && openingPage === null) connect();
+      });
     },
     selectServer: (cloudBase) => warmup.select(cloudBase),
     backToProfile: () => {
+      forgetRoom();
       disconnect();
       warmup.reconcile();
       status = "请选择车手和颜色";
@@ -612,6 +761,8 @@ panel = new CartoonPanel(
     leave: () => {
       if (!connected || !roomId || leavingRoom) return;
       leavingRoom = true;
+      clearSeatCheck();
+      forgetRoom();
       resultHold.dismiss();
       resetInput();
       send({ type: "leave_room" });
@@ -710,6 +861,23 @@ wx.onKeyUp?.((e: any) => {
 });
 function networkTick() {
   const now = Date.now();
+  if (coldRoom && active && !warmup.restoringServer) {
+    const saved = coldRoom;
+    coldRoom = undefined;
+    const sameDestination = !roomInvite || (roomInvite.roomId === saved.roomId && roomInvite.server === inviteServer());
+    if (sameDestination && !socket && !connected && saved.endpoint === socketEndpoint() &&
+        typeof saved.roomId === "string" && now >= saved.seenAt && now - saved.seenAt < 120000 &&
+        wx.getStorageSync("rover.spike.token:" + saved.endpoint)) {
+      lastRoom = saved;
+      roomInvite = undefined;
+      openingPage = null;
+      scheduleReconnect();
+    } else forgetRoom();
+  }
+  if (active && connected && roomId && !leavingRoom && now - lastSnapshot > 12000) {
+    connectionLost();
+    return;
+  }
   if (active && now - lastInput >= 50) {
     lastInput = now;
     const driver = flushControls();
@@ -783,6 +951,8 @@ wx.onHide(() => {
   viewportChecks.forEach(clearTimeout);
   stopDriving();
   active = false;
+  clearReconnectTimer();
+  if (lastRoom && !connected && joinTimeout !== undefined) disconnect();
   recycleEffects?.reset();
   sounds.setActive(false);
   rtt = null;
@@ -862,12 +1032,22 @@ function refreshViewport() {
 }
 wx.onWindowResize?.(refreshViewport);
 wx.onShow((options: { query?: Record<string, string> }) => {
+  if (!active && connected && roomId) lastSnapshot = Date.now();
   active = true;
   sounds.setActive(true);
   world.resetMotion();
   refreshViewport();
   if (connected) send({ type: "rooms" });
   receiveRoomInvite(options?.query);
+  scheduleReconnect();
+});
+wx.onNetworkStatusChange?.(({ isConnected }: { isConnected: boolean }) => {
+  online = isConnected;
+  if (online) scheduleReconnect();
+  else {
+    clearReconnectTimer();
+    if (lastRoom && (connected || joinTimeout !== undefined)) connectionLost();
+  }
 });
 // Read-only diagnostics for the developer console, no score/position mutation hooks.
 Object.defineProperty(GameGlobal, "roverSpike", {

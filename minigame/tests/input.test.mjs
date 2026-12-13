@@ -31,7 +31,7 @@ const compiled = ts.transpileModule(
     },
   },
 ).outputText;
-function harness({ launchQuery, connectOnStart = true, savedToken = "" } = {}) {
+function harness({ launchQuery, connectOnStart = true, savedToken = "", savedRoom } = {}) {
   let panel,
     tutorial,
     now = 1000,
@@ -42,6 +42,7 @@ function harness({ launchQuery, connectOnStart = true, savedToken = "" } = {}) {
   const timers = new Map();
   let timerId = 0;
   const storage = new Map([["rover.spike.token:wss://cb.chenmin.org/ws?wechat=1", savedToken]]);
+  if (savedRoom) storage.set("rover.lastRoom", savedRoom);
   const wx = {
     getWindowInfo: () => ({ windowWidth: 844, windowHeight: 390 }),
     getLaunchOptionsSync: () => ({ query: launchQuery }),
@@ -76,6 +77,7 @@ function harness({ launchQuery, connectOnStart = true, savedToken = "" } = {}) {
     "Show",
     "ShareAppMessage",
     "WindowResize",
+    "NetworkStatusChange",
   ])
     wx["on" + event] = (f) => (events[event] = f);
   class Panel {
@@ -166,7 +168,7 @@ function harness({ launchQuery, connectOnStart = true, savedToken = "" } = {}) {
   vm.createContext(context);
   vm.runInContext(compiled, context);
   const deliver = (message) =>
-    sockets[0].handlers.message({ data: JSON.stringify(message) });
+    sockets.at(-1).handlers.message({ data: JSON.stringify(message) });
   if (connectOnStart) {
     panel.actions.connect();
     sockets[0].handlers.open();
@@ -198,7 +200,8 @@ function harness({ launchQuery, connectOnStart = true, savedToken = "" } = {}) {
     deliver,
     actions: panel.actions,
     tutorial,
-    open: () => sockets[0].handlers.open(),
+    sockets,
+    open: () => sockets.at(-1).handlers.open(),
     runNextTimer() {
       const [id, timer] = [...timers].sort((a, b) => a[1].delay - b[1].delay)[0];
       timers.delete(id);
@@ -223,9 +226,49 @@ test("opening page shows a dismissible guide and starts the existing profile flo
   h.tutorial.dismiss();
   assert.equal(h.tutorial.model().visible, false);
   assert.equal(h.model.openingScreen, true);
-  h.actions.startGame();
+  h.actions.openProfile();
   assert.equal(h.model.openingScreen, false);
   assert.equal(h.sent.length, 0);
+});
+for (const [action, type] of [["quickMatch", "quick_match"], ["practiceAI", "practice_ai"]]) {
+  test(action + " authenticates before entering, and does not repeat after leaving", () => {
+    const h = harness({ connectOnStart: false });
+    h.actions[action]();
+    h.actions[action]();
+    assert.equal(h.sockets.length, 1);
+    h.open();
+    const directory = { type: "welcome", id: "", token: "test", roomId: null, role: "directory" };
+    h.deliver(directory);
+    assert.deepEqual(h.sent.map(m => m.type), ["join", type]);
+    assert.equal(h.model.pendingEntry, type);
+    h.deliver({ ...directory, roomId: "000015", id: "me", role: "player" });
+    assert.equal(h.model.pendingEntry, undefined);
+    h.actions.leave();
+    h.deliver(directory);
+    assert.equal(h.sent.at(-1).type, "leave_room");
+  });
+}
+test("a resumed seat or a friend's invitation takes priority over a new match", () => {
+  for (const invited of [false, true]) {
+    const h = harness({ connectOnStart: false });
+    h.actions.quickMatch();
+    h.open();
+    if (invited) h.events.Show({query:{roverRoom:"000015",roverServer:"cloudbase"}});
+    h.deliver({ type: "welcome", id: invited ? "" : "me", token: "test",
+      roomId: invited ? null : "000020", role: invited ? "directory" : "player" });
+    assert.deepEqual(h.sent.map(m => m.type), invited ? ["join","join_room"] : ["join"]);
+    assert.equal(h.model.pendingEntry, undefined);
+  }
+});
+test("cancelling entry during warmup prevents a delayed connection", () => {
+  const h = harness({ connectOnStart: false });
+  let ready;
+  h.context.GameGlobal.roverWarmup.join = cb => { ready = cb; };
+  h.actions.practiceAI();
+  h.actions.returnHome();
+  ready();
+  assert.equal(h.sockets.length, 0);
+  assert.equal(h.model.openingScreen, true);
 });
 test("valid friend invites bypass the opening screen on launch and resume", () => {
   const query = { roverRoom: "000015", roverServer: "cloudbase" };
@@ -247,6 +290,127 @@ test("a stale connection is retried with the same player token", () => {
   h.deliver({ type: "welcome", id: "me", token: "resume-token", roomId: "000015", role: "player" });
   assert.equal(h.model.roomId, "000015");
   assert.equal(h.model.notice, "");
+});
+test("accidental disconnect resumes the original room session and ignores the old socket", () => {
+  const h = harness();
+  const old = h.sockets[0].handlers;
+  old.close();
+  assert.equal(h.model.reconnectingRoom, "1");
+  h.runNextTimer();
+  h.open();
+  assert.equal(h.sent.at(-1).token, "test");
+  old.close();
+  h.tick();
+  assert.equal(h.sent.at(-1).type, "join");
+  h.deliver({ type: "welcome", id: "me", token: "test", roomId: "1", role: "player" });
+  h.deliver({ type: "state", phase: "playing", roomId: "1", players: [{ id: "me", score: 99, cargo: 6 }], stations: [], batteries: [] });
+  h.events.KeyDown({ code: "KeyD" });
+  assert.equal(h.model.state.players[0].score, 99);
+  assert.equal(h.sent.at(-1).x, 1);
+});
+test("offline and hidden room waits for foreground connectivity; an expired seat stays in the lobby", () => {
+  const h = harness();
+  h.events.Hide();
+  h.events.NetworkStatusChange({ isConnected: false });
+  h.sockets[0].handlers.close();
+  h.events.NetworkStatusChange({ isConnected: true });
+  assert.equal(h.sockets.length, 1);
+  h.events.Show();
+  while (h.sockets.length === 1) h.runNextTimer();
+  h.open();
+  h.deliver({ type: "welcome", id: "", token: "test", roomId: null, role: "directory" });
+  assert.match(h.model.notice, /原房间/);
+  assert.equal(h.model.connected, true);
+  assert.equal(h.storage.has("rover.lastRoom"), false);
+  assert.ok(!h.sent.some(m => m.type === "join_room"));
+});
+test("WeChat container reconnect uses the same environment, service and scoped session", async () => {
+  const h = harness({ connectOnStart: false });
+  const calls = [];
+  h.context.GameGlobal.roverWarmup.endpoint = "";
+  h.context.wx.cloud = {
+    async connectContainer(options) {
+      calls.push(options);
+      return { socketTask: h.context.wx.connectSocket() };
+    },
+  };
+  h.actions.connect();
+  await new Promise(setImmediate);
+  h.open();
+  h.deliver({ type: "welcome", id: "me", token: "cloud-token", roomId: "1", role: "player" });
+  h.sockets[0].handlers.close();
+  h.runNextTimer();
+  await new Promise(setImmediate);
+  h.open();
+  assert.equal(h.sent.at(-1).token, "cloud-token");
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), Array(2).fill({ ...cloudTarget, path: cloudSocketPath }));
+});
+test("a deliberate leave or cancellation prevents automatic room recovery", () => {
+  const h = harness();
+  h.actions.leave();
+  h.sockets[0].handlers.close();
+  assert.ok(!h.model.reconnectingRoom);
+  assert.equal(h.storage.has("rover.lastRoom"), false);
+  const retry = harness();
+  retry.sockets[0].handlers.error({ errMsg: "offline" });
+  assert.equal(retry.model.reconnectingRoom, "1");
+  retry.actions.backToProfile();
+  retry.events.NetworkStatusChange({ isConnected: true });
+  assert.ok(!retry.model.reconnectingRoom);
+  assert.equal(retry.storage.has("rover.lastRoom"), false);
+});
+test("an in-race permission rejection pauses driving until the server confirms the seat or reconnects", () => {
+  const h = harness();
+  const snapshot = { type: "state", phase: "playing", roomId: "1", players: [{ id: "me", connected: true }], stations: [], batteries: [] };
+  h.deliver({ type: "welcome", id: "me", token: "test", roomId: "1", role: "player", protocolVersion: 2 });
+  h.deliver(snapshot);
+  const denied = { type: "error", message: "Only room players can perform this action" };
+  h.deliver(denied);
+  assert.equal(h.sent.at(-1).type, "request_full");
+  h.events.KeyDown({ code: "KeyD" });
+  assert.equal(h.sent.at(-1).type, "request_full");
+  h.deliver(snapshot);
+  h.events.KeyDown({ code: "KeyD" });
+  assert.equal(h.sent.at(-1).x, 1);
+  h.deliver(denied);
+  h.runNextTimer();
+  assert.equal(h.model.reconnectingRoom, "1");
+});
+test("unavailable service is retried a bounded number of times on the original server", () => {
+  const h = harness();
+  h.sockets[0].handlers.close();
+  let attempts = 0;
+  while (h.model.reconnectingRoom && attempts < 12) {
+    assert.equal(h.context.GameGlobal.roverWarmup.canSwitch(), false);
+    h.runNextTimer();
+    if (attempts % 2) {
+      h.open();
+      h.deliver({ type: "welcome", id: "me", token: "test", roomId: "1", role: "player" });
+    }
+    h.sockets.at(-1).handlers.close();
+    attempts++;
+  }
+  assert.equal(attempts, 6);
+  assert.match(h.model.notice, /未能恢复/);
+  assert.equal(h.context.GameGlobal.roverWarmup.canSwitch(), true);
+});
+test("a recent reload resumes only the matching server, while a stale socket is reopened", () => {
+  const live = harness();
+  const savedRoom = live.storage.get("rover.lastRoom");
+  assert.ok(savedRoom);
+  for (let i = 0; i < 301; i++) live.tick();
+  assert.equal(live.model.reconnectingRoom, "1");
+  const cold = harness({ connectOnStart: false, savedRoom, savedToken: "test" });
+  cold.tick();
+  cold.runNextTimer();
+  cold.open();
+  assert.equal(cold.sent.at(-1).token, "test");
+  for (const other of [{ ...savedRoom, endpoint: "other" }, { ...savedRoom, seenAt: -200000 }]) {
+    const h = harness({ connectOnStart: false, savedRoom: other, savedToken: "test" });
+    h.tick();
+    assert.ok(!h.model.reconnectingRoom);
+    assert.equal(h.sockets.length, 0);
+  }
 });
 test("a live competing connection stops after bounded retries and keeps the player token", () => {
   const h = harness({ connectOnStart: false, savedToken: "resume-token" });
@@ -434,6 +598,14 @@ test("PC keys drive and hold space while mouse joystick stays available", () => 
   assert.equal(m.boost, false);
 });
 
+test("each directory update puts the newest room first across page and ID-width boundaries", () => {
+  const h = harness();
+  const update = ids => h.deliver({ type: "rooms", rooms: ids.map(roomId => ({ roomId })) });
+  update(["000001", "000002", "000003"]);
+  assert.equal(h.model.rooms.map(r => r.roomId).join(","), "000003,000002,000001");
+  update(["000001", "1000000", "000002", "999999"]);
+  assert.equal(h.model.rooms.map(r => r.roomId).join(","), "1000000,999999,000002,000001");
+});
 test("capsule share includes the room and server only in the room lobby", () => {
   const h = harness();
   assert.equal(h.events.ShareAppMessage().query, undefined);

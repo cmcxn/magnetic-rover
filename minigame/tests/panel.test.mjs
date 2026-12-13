@@ -117,6 +117,21 @@ test("scaled login button hit tests agree with rendered menu placement", () => {
   assert.equal(p.press(login.x + login.w / 2, login.y + login.h / 2), true);
   assert.equal(calls[0][0], "connect");
 });
+test("the empty lobby creates a room from the screen center, including after the last room disappears", () => {
+  const { p, model, calls } = harness();
+  model.connected = true;
+  const pressCenter = () => p.press(p.scale.width / 2, p.scale.height / 2);
+  p.update();
+  assert.ok(pressCenter());
+  assert.equal(calls.at(-1)[1].type, "create_room");
+  model.rooms = [{ roomId: "000001", roomCode: "000001", phase: "lobby", playerCount: 1 }];
+  p.update();
+  assert.equal(pressCenter(), false);
+  model.rooms = [];
+  p.update();
+  assert.ok(pressCenter());
+  assert.equal(calls.filter(([name, message]) => name === "send" && message.type === "create_room").length, 2);
+});
 test("eight-player waiting room supports ready and sharing without overflowing short landscape", () => {
   const { p, model, calls } = harness();
   model.connected = true;

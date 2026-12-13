@@ -165,6 +165,18 @@ function R:removeBots(room)
   end
   self:resetReady(room)
 end
+function R:addBot(room)
+  local bot, err = room.game:join({}, '竞技小车', '#fb923c')
+  if bot then
+    bot.isBot = true
+    bot.token = nil
+    self:resetReady(room)
+  end
+  return bot, err
+end
+local function canJoin(room)
+  return room.game.phase == 'lobby' and #room.game.players < 8
+end
 function R:summary(room)
   local n, r, s = self:counts(room)
   local humans, online, bots = self:humanCounts(room)
@@ -183,7 +195,7 @@ function R:summary(room)
     spectatorCount = s,
     maxPlayers = 8,
     maxSpectators = 16,
-    canJoin = room.game.phase == 'lobby' and #room.game.players < 8,
+    canJoin = canJoin(room),
     canSpectate = s < 16,
   }
 end
@@ -293,7 +305,7 @@ function R:detach(s, explicit)
   s.role = 'directory'
   s.baseline = false
 end
-function R:enter(s, room, role)
+function R:enter(s, room, role, startPractice)
   if s.room then
     return self:error(s.fd, 'Leave your current room first')
   end
@@ -318,6 +330,16 @@ function R:enter(s, room, role)
     if humans >= 2 and bots > 0 then
       self:removeBots(room)
     end
+    if startPractice then
+      local bot, err = self:addBot(room)
+      if not bot then
+        self:detach(s, true)
+        self.rooms[room.id] = nil
+        return self:error(s.fd, err)
+      end
+      room.ready[p.id] = true
+      self:tryStart(room)
+    end
   end
   self:syncReady(room)
   room.emptySince = nil
@@ -325,6 +347,18 @@ function R:enter(s, room, role)
   self:welcome(s)
   self:publishRoom(room)
   self:sendState(s)
+end
+function R:matchRoom()
+  local newest
+  for _, room in pairs(self.rooms) do
+    if not room.practice and canJoin(room) then
+      local _, online = self:humanCounts(room)
+      if online > 0 and (not newest or tonumber(room.id) > tonumber(newest.id)) then
+        newest = room
+      end
+    end
+  end
+  return newest
 end
 function R:tryStart(room)
   if room.game.phase ~= 'lobby' then
@@ -427,9 +461,15 @@ function R:handle(fd, m, now, openid)
     self:directory(fd)
     return
   end
-  if m.type == 'create_room' then
+  if m.type == 'create_room' or m.type == 'quick_match' or m.type == 'practice_ai' then
     if s.room then
       return self:error(fd, 'Leave your current room first')
+    end
+    if m.type == 'quick_match' then
+      local match = self:matchRoom()
+      if match then
+        return self:enter(s, match, 'player')
+      end
     end
     local count = 0
     for _ in pairs(self.rooms) do
@@ -442,8 +482,9 @@ function R:handle(fd, m, now, openid)
     local id = string.format('%06d', self.nextRoom)
     local g = Game.new(self.tokenfn)
     local room = { id = id, game = g, clock = Clock.new(g, self.now), ready = {} }
+    room.practice = m.type == 'practice_ai'
     self.rooms[id] = room
-    return self:enter(s, room, 'player')
+    return self:enter(s, room, 'player', room.practice)
   end
   if m.type == 'join_room' or m.type == 'spectate' then
     local room = type(m.roomId) == 'string' and self.rooms[m.roomId] or nil
@@ -491,13 +532,10 @@ function R:handle(fd, m, now, openid)
     if m.type == 'remove_bot' then
       self:removeBots(room)
     elseif bots == 0 then
-      local bot, e = g:join({}, '竞技小车', '#fb923c')
+      local bot, e = self:addBot(room)
       if not bot then
         return self:error(fd, e)
       end
-      bot.isBot = true
-      bot.token = nil
-      self:resetReady(room)
     end
     self:publishRoom(room)
     self:sendState(s)

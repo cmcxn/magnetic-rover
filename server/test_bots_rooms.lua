@@ -78,3 +78,37 @@ assert(#room.game.players == 2)
 print(
   'bot rooms: lifecycle, authority, idempotence, color, join/reconnect, rematch, cleanup passed'
 )
+
+-- A disconnected host's reserved seat is not an online opponent.
+r, room, act, join = fixture()
+r:disconnect(1, 0)
+join(2)
+act(2, { type = 'quick_match' })
+local public = assert(r.connections[2].room)
+assert(public ~= room and public.game.phase == 'lobby')
+join(3)
+act(3, { type = 'quick_match' })
+assert(r.connections[3].room == public)
+join(4)
+act(4, { type = 'practice_ai' })
+local practice = assert(r.connections[4].room)
+assert(practice ~= public and practice.game.phase == 'playing')
+assert(#practice.game.players == 2 and practice.game.players[2].isBot)
+assert(act(4, { type = 'practice_ai' })[1].message.type == 'error')
+join(5)
+act(5, { type = 'create_room' })
+local newest = r.connections[5].room
+for fd = 6, 12 do
+  join(fd)
+  act(fd, { type = 'quick_match' })
+  assert(r.connections[fd].room == newest)
+end
+join(13)
+act(13, { type = 'quick_match' })
+assert(r.connections[13].room == public, 'skip a full room and a running practice')
+r:advance(101)
+r:advance(133)
+assert(practice.game.phase == 'lobby')
+join(14)
+act(14, { type = 'quick_match' })
+assert(r.connections[14].room ~= practice, 'practice stays out of public matchmaking after the round')

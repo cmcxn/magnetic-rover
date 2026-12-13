@@ -21,8 +21,11 @@ import {
   clockText,
   orbLiquid,
 } from "../../client/src/presentation";
+export type EntryMode = "quick_match" | "practice_ai";
 export interface PanelModel {
+  reconnectingRoom?: string;
   openingScreen?: boolean;
+  pendingEntry?: EntryMode;
   build?: string;
   connected: boolean;
   speed?: number;
@@ -50,7 +53,10 @@ export interface PanelModel {
   age: number;
 }
 export interface PanelActions {
-  startGame?(): void;
+  quickMatch?(): void;
+  practiceAI?(): void;
+  openProfile?(): void;
+  returnHome?(): void;
   showOpeningGuide?(): void;
   showGuide?(): void;
   connect(): void;
@@ -323,7 +329,18 @@ export class CartoonPanel extends Phaser.Scene {
       "#fff9e7",
     ).setOrigin(0.5);
     this.text(W / 2, 77, "100 秒抢运赛 · 2–8 人同场", 17).setOrigin(0.5);
-    if (!m.connected) {
+    if (m.reconnectingRoom) {
+      this.text(W / 2, 205, `正在重连房间 ${m.reconnectingRoom}`, 28).setOrigin(0.5);
+      this.button(298, 277, 264, "取消重连", () => this.actions.backToProfile?.(), true);
+    } else if (m.pendingEntry) {
+      const message = m.retryWarmup ? "暂时连不上服务器" :
+        m.pendingEntry === "quick_match" ? "正在匹配房间…" : "正在进入 AI 练习…";
+      this.text(W / 2, 210, message, 28).setOrigin(0.5);
+      if (m.retryWarmup) this.button(298, 258, 264, "重试", this.actions.connect);
+      if (this.actions.returnHome)
+        this.button(298, m.retryWarmup ? 325 : 278, 264, "返回首页", this.actions.returnHome, true);
+    } else if (!m.connected) {
+      if (this.actions.returnHome) this.button(32, 94, 116, "返回首页", this.actions.returnHome, true, true, 38, 17);
       this.car(172, 212, m.color, 190);
       this.text(172, 303, "收集 · 冲刺 · 回收", 20).setOrigin(0.5);
       this.text(400, 112, "你的车手昵称", 18);
@@ -368,19 +385,19 @@ export class CartoonPanel extends Phaser.Scene {
       }
       this.guide(428, W);
     } else if (!m.roomId) {
+      const hasRooms = m.rooms.length > 0;
+      const createRoom = () => this.actions.send({ type: "create_room" });
       this.button(
         28,
         101,
-        520,
+        hasRooms ? 520 : W - 56,
         `昵称：${m.name} · 修改`,
         this.actions.rename,
         true,
         true,
         42,
       );
-      this.button(620, 101, 212, "＋ 创建房间", () =>
-        this.actions.send({ type: "create_room" }),
-      );
+      if (hasRooms) this.button(620, 101, 212, "＋ 创建房间", createRoom);
       this.button(
         28,
         157,
@@ -401,13 +418,10 @@ export class CartoonPanel extends Phaser.Scene {
       const perPage = 3,
         pages = Math.max(1, Math.ceil(m.rooms.length / perPage));
       this.page = Math.min(this.page, pages - 1);
-      if (!m.rooms.length)
-        this.text(
-          W / 2,
-          279,
-          "赛场还空着，创建房间邀请朋友来一局！",
-          21,
-        ).setOrigin(0.5);
+      if (!hasRooms) {
+        this.button((W - 360) / 2, 227, 360, "＋ 创建房间", createRoom, false, true, 68, 28);
+        this.text(W / 2, 324, "大厅暂无房间，创建后可邀请好友", 18).setOrigin(0.5);
+      }
       m.rooms
         .slice(this.page * perPage, (this.page + 1) * perPage)
         .forEach((r, i) => {
@@ -760,10 +774,12 @@ export class CartoonPanel extends Phaser.Scene {
     this.rounded(this.paint, 484, 27, 367, 314, UI.cream, 28);
     this.text(667.5, 100, GAME_NAME, 34, "#163149").setOrigin(0.5);
     this.text(667.5, 145, "100 秒抢运赛 · 2–8 人同场", 18, "#203a55").setOrigin(0.5);
-    if (this.actions.startGame)
-      this.button(507, 182, 321, "▶  开始游戏", this.actions.startGame, false, true, 59, 27);
-    if (this.actions.showOpeningGuide)
-      this.button(507, 259, 321, "玩法说明", this.actions.showOpeningGuide, true, true, 49, 22);
+    if (this.actions.quickMatch)
+      this.button(507, 173, 321, "快速匹配房间", this.actions.quickMatch, false, true, 56, 27);
+    if (this.actions.practiceAI)
+      this.button(507, 241, 321, "AI小车练习", this.actions.practiceAI, true, true, 49, 22);
+    if (this.actions.openProfile)
+      this.button(604, 303, 127, "车手设置", this.actions.openProfile, true, true, 31, 16);
   }
   private label(
     key: string,
@@ -810,7 +826,9 @@ export class CartoonPanel extends Phaser.Scene {
       me = m.state?.players.find((p) => p.id === m.self);
     this.renderReviewNotice(m.reviewNotice);
     const signature = JSON.stringify([
+      m.reconnectingRoom,
       m.openingScreen,
+      m.pendingEntry,
       this.textures.exists("opening-island"),
       this.textures.exists("rover"),
       m.connected,
@@ -1247,13 +1265,14 @@ export class CartoonPanel extends Phaser.Scene {
         action: this.actions.toggleSound,
       };
     }
-    if (!playing && m.roomId && m.state?.phase === "lobby") {
-      if (this.actions.showGuide) {
-        const x = w - right - 156,
-          y = Math.max(8, top, capsuleBottom ?? 0) + 10;
+    if (m.openingScreen || (!playing && m.roomId && m.state?.phase === "lobby")) {
+      const openGuide = m.openingScreen ? this.actions.showOpeningGuide : this.actions.showGuide;
+      if (openGuide) {
+        const x = m.openingScreen ? left + 81 : w - right - 156,
+          y = m.openingScreen ? Math.max(8, top) + 2 : Math.max(8, top, capsuleBottom ?? 0) + 10;
         g.fillStyle(UI.navy, 0.65).fillRoundedRect(x, y, 64, 30, 10);
         this.label("guide-link", x + 32, y + 15, "玩法", 13);
-        this.guideHit = { x, y, w: 64, h: 30, action: this.actions.showGuide };
+        this.guideHit = { x, y, w: 64, h: 30, action: openGuide };
       }
       if (me?.readyIn !== undefined) {
         const s = this.menu.scaleX, x = this.menu.x + 30 * s, y = this.menu.y + 91 * s;

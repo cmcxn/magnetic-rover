@@ -13,6 +13,11 @@ rooms and scores are memory-only; a process restart clears them.
 - `create_room`, `join_room {roomId}` and `spectate {roomId}` enter a room.
   A welcome identifies the new room and role (`player` or `spectator`), then
   its state follows. Spectators have no player ID and do not occupy player seats.
+- From the directory, `quick_match` enters the newest joinable, non-practice lobby
+  with an online human driver, or creates a room and enters it in the same request.
+- From the directory, `practice_ai` creates a room and immediately starts a race
+  with the requesting driver and one AI. Both shortcuts use the regular room
+  welcome, state stream, and session recovery.
 - `leave_room` returns a directory welcome. Tokens remain stable between rooms.
   Reconnecting with a token resumes its membership; a live token cannot be taken over.
 - `ready {ready:boolean}` marks a participant ready or cancels readiness.
